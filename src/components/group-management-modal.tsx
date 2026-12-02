@@ -41,7 +41,6 @@ import {
   startNewSeason,
   updateGroup,
 } from "@/lib/firestore/groups";
-import { generateInvite } from "@/lib/firestore/invites";
 import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
@@ -63,7 +62,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { InviteCard } from "./invite-card";
+import { InvitePanel } from "./group/invite-panel";
 import { ResolveUserId } from "./resolve-user-id";
 
 type Tab = "invite" | "settings" | "members" | "game" | "lists" | "danger";
@@ -151,13 +150,6 @@ export default function GroupManagementModal({
   };
 
   // === Actions ===
-  const handleGenerateNewInvite = () =>
-    run(
-      () => generateInvite(group.id, currentUser.uid),
-      "Nuevo enlace generado. El anterior ya no funciona.",
-      "No se pudo generar el enlace"
-    );
-
   const handleConfirmKickMember = async (memberId: string) => {
     setMemberToKick(null);
     await run(
@@ -291,28 +283,23 @@ export default function GroupManagementModal({
             {/* Content */}
             <div className="flex flex-1 w-full min-h-0 overflow-y-auto p-4 lg:p-6">
               {activeTab === "invite" && (
-                <div className="space-y-4 w-full">
-                  <h4 className="font-medium mb-2">Invitación Activa</h4>
-                  {!open && (
+                <div className="w-full space-y-4">
+                  <h3 className="text-lg font-semibold">Enlace de invitación</h3>
+                  {open ? (
+                    <InvitePanel
+                      groupId={group.id}
+                      groupName={group.name}
+                      code={group.inviteLink}
+                      uid={currentUser.uid}
+                      isAdmin
+                      onChanged={reloadGroupData}
+                    />
+                  ) : (
                     <p className="text-sm text-muted-foreground">
                       Las listas de esta temporada están cerradas: el enlace no
                       deja entrar a nadie hasta la temporada siguiente.
                     </p>
                   )}
-                  <Button
-                    onClick={handleGenerateNewInvite}
-                    variant="outline"
-                    className="bg-transparent"
-                    disabled={busy}
-                  >
-                    <RefreshCw className="w-4 h-4 mr-2" />
-                    Generar Nuevo Enlace
-                  </Button>
-                  <div className="space-y-2 max-w-full overflow-hidden">
-                    {group.inviteLink && (
-                      <InviteCard tokenId={group.inviteLink} />
-                    )}
-                  </div>
                 </div>
               )}
 

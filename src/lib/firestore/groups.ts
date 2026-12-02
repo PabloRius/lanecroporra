@@ -34,6 +34,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase/clientApp";
+import { generateInvite } from "./invites";
 import { removeFromRecord, updateRecord } from "./review-record";
 import { resolveUserId } from "./users";
 
@@ -273,6 +274,13 @@ export async function createGroup(input: {
     createdGroupsCount: (userData.createdGroupsCount ?? 0) + 1,
   });
   await batch.commit();
+
+  // El grupo nace con su enlace de invitación listo para compartir
+  try {
+    await generateInvite(groupId, input.creatorId);
+  } catch (err) {
+    console.warn("No se pudo crear el enlace de invitación", err);
+  }
 
   return { groupId };
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { auth } from "@/lib/firebase/clientApp";
+import { InAppBrowserNotice } from "./in-app-browser-notice";
 import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -40,11 +41,14 @@ export function AuthCard() {
         amigos.
       </p>
 
+      <div className="mt-6">
+        <InAppBrowserNotice />
+      </div>
       <button
         type="button"
         onClick={handleSignIn}
         disabled={busy}
-        className="mt-8 inline-flex h-12 w-full items-center justify-center gap-3 rounded-sm bg-primary px-6 font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+        className="inline-flex h-12 w-full items-center justify-center gap-3 rounded-sm bg-primary px-6 font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
       >
         {busy ? (
           <Loader2 className="h-4 w-4 animate-spin" />

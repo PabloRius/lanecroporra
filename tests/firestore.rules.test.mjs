@@ -314,7 +314,7 @@ describe("flujos de la app", () => {
     const db = as("alice");
     const b = writeBatch(db);
     b.set(doc(db, "invites/inv9"), {
-      groupId: "g1", createdAt: now, createdBy: "alice", groupName: "g1", groupDescription: "",
+      groupId: "g1", createdAt: now, createdBy: "alice", createdByName: "Alice", groupName: "g1", groupDescription: "",
     });
     b.delete(doc(db, "invites/inv1"));
     b.update(doc(db, "groups/g1"), { inviteLink: "inv9" });

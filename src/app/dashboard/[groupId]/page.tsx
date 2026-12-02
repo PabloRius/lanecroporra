@@ -2,10 +2,18 @@
 
 import { BetRow } from "@/components/group/bet-row";
 import { DeathsWall } from "@/components/group/deaths-wall";
+import { InvitePanel } from "@/components/group/invite-panel";
 import { Leaderboard } from "@/components/group/leaderboard";
 import { SeasonHistory } from "@/components/group/season-history";
 import GroupManagementModal from "@/components/group-management-modal";
 import { StatusBadge } from "@/components/status-badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,12 +34,13 @@ import {
   subscribeToGroupChanges,
 } from "@/lib/firestore/groups";
 import { betScores } from "@/lib/scoring";
+import { generateInvite } from "@/lib/firestore/invites";
 import { gameStart, listsOpen, seasonOver } from "@/lib/season";
 import { cn } from "@/lib/utils";
 import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
-import { Loader2, LogOut, Menu, Pencil, Settings } from "lucide-react";
+import { Loader2, LogOut, Menu, Pencil, Settings, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useState } from "react";
@@ -53,6 +62,7 @@ export default function GroupPage({
   const [tab, setTab] = useState<Tab | null>(null);
   const [showManage, setShowManage] = useState(false);
   const [showLeave, setShowLeave] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
 
@@ -90,6 +100,20 @@ export default function GroupPage({
   }, [group, router]);
 
   const names = useProfiles(Object.keys(group?.members ?? {}));
+
+  // Grupos antiguos sin enlace: un admin lo crea en cuanto entra
+  const needsInvite =
+    !!group?.members &&
+    !!currentUser &&
+    group.members[currentUser.uid]?.role === "admin" &&
+    !group.inviteLink &&
+    listsOpen(group);
+  useEffect(() => {
+    if (!needsInvite || !currentUser) return;
+    generateInvite(groupId, currentUser.uid)
+      .then(fetchGroupData)
+      .catch((err) => console.warn("No se pudo crear el enlace", err));
+  }, [needsInvite, groupId, currentUser, fetchGroupData]);
 
   if (loading || group === undefined) {
     return (
@@ -169,6 +193,15 @@ export default function GroupPage({
             <StatusBadge group={group} />
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {open && (
+              <button
+                onClick={() => setShowInvite(true)}
+                className="flex h-8 items-center gap-1.5 rounded-sm bg-primary px-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <UserPlus className="h-4 w-4" />
+                <span className="hidden sm:inline">Invitar</span>
+              </button>
+            )}
             {!isCreator && (
               <button
                 onClick={() => setShowLeave(true)}
@@ -241,6 +274,28 @@ export default function GroupPage({
 
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {/* Avisos */}
+        {open && memberCount === 1 && (
+          <section className="esquela bg-card p-5 sm:p-6">
+            <p className="kicker">Primer paso</p>
+            <h2 className="mt-1 text-2xl font-black sm:text-3xl">
+              Una porra de uno no tiene gracia
+            </h2>
+            <p className="mb-4 mt-1 max-w-xl text-sm text-muted-foreground">
+              Manda este enlace a tu gente. Al abrirlo entran con Google, se
+              unen con un toque y hacen su lista. Puedes hacer la tuya mientras
+              tanto.
+            </p>
+            <InvitePanel
+              groupId={group.id}
+              groupName={group.name}
+              code={group.inviteLink}
+              uid={uid}
+              isAdmin={isAdmin}
+              onChanged={fetchGroupData}
+              variant="plain"
+            />
+          </section>
+        )}
         {open && me.betCount === 0 && (
           <Notice tone="blood">
             <span>
@@ -392,6 +447,26 @@ export default function GroupPage({
           reloadGroupData={fetchGroupData}
         />
       )}
+
+      <Dialog open={showInvite} onOpenChange={setShowInvite}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-2xl font-black">Invitar a «{group.name}»</DialogTitle>
+            <DialogDescription>
+              Comparte el enlace. Pueden unirse hasta el {formatDate(group.deadline)}.
+            </DialogDescription>
+          </DialogHeader>
+          <InvitePanel
+            groupId={group.id}
+            groupName={group.name}
+            code={group.inviteLink}
+            uid={uid}
+            isAdmin={isAdmin}
+            onChanged={fetchGroupData}
+            variant="plain"
+          />
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={showLeave} onOpenChange={setShowLeave}>
         <AlertDialogContent>

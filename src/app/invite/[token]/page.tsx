@@ -13,18 +13,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const group = await safeResolveInviteGroup(token);
     if (!group) return { title: "Invitación no encontrada" };
 
+    const title = group.invitedBy
+      ? `${group.invitedBy} te invita a «${group.name}»`
+      : `Únete a «${group.name}» en La Necroporra`;
+    const description =
+      group.description ||
+      "Haz tu lista de famosos antes del 1 de febrero y compite con tu grupo durante todo el año.";
     return {
-      title: `Únete a ${group.name} en La Necroporra`,
-      description:
-        group.description ||
-        `Has sido invitado a participar en el grupo ${group.name}. ¡Prepara tu lista de famosos!`,
-      openGraph: {
-        title: `Invitación: ${group.name}`,
-        description:
-          group.description ||
-          `Has sido invitado a participar en el grupo ${group.name}. ¡Prepara tu lista de famosos!`,
-        images: ["/logo.png"],
-      },
+      title,
+      description,
+      openGraph: { title, description, images: ["/logo.png"] },
+      twitter: { card: "summary", title, description },
     };
   } catch (error) {
     console.error("Error en metadata:", error);

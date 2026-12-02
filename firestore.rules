@@ -337,7 +337,8 @@ service cloud.firestore {
         && isGroupAdmin(request.resource.data.groupId)
         && request.resource.data.createdBy == uid()
         && request.resource.data.keys().hasOnly([
-          "groupId", "createdBy", "createdAt", "groupName", "groupDescription"
+          "groupId", "createdBy", "createdAt", "groupName", "groupDescription",
+          "createdByName"
         ]);
 
       allow update: if signedIn()
