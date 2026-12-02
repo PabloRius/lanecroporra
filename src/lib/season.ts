@@ -28,8 +28,10 @@ export function upcomingSeason(now: Date = new Date()): number {
 
 /** Temporada de un grupo antiguo sin campo `season`, a partir de su plazo. */
 export function seasonFromDeadline(deadline: Date): number {
-  // Plazos de enero/febrero son de ese año; el resto (p.ej. 31 dic) del siguiente
-  return deadline.getMonth() <= 1 ? deadline.getFullYear() : deadline.getFullYear() + 1;
+  // Un plazo en diciembre (p.ej. 31/12/2025) es para jugar el año siguiente.
+  // Cualquier otro mes es de ese mismo año: hubo grupos de 2026 con plazos en
+  // marzo o agosto, antes de existir el tope del 1 de febrero.
+  return deadline.getMonth() === 11 ? deadline.getFullYear() + 1 : deadline.getFullYear();
 }
 
 export type GroupStatus = "draft" | "activo" | "finalizado";

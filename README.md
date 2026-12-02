@@ -76,9 +76,9 @@ defecto y solo escriben con `--apply`.
 
 ```bash
 export GOOGLE_APPLICATION_CREDENTIALS=./service-account.json
-node scripts/cleanup-groups.mjs            # grupos sin miembros o sin apuestas (>30 días)
-node scripts/sync.mjs                      # cierra plazos vencidos, revisa Wikidata y recalcula puntos
-node scripts/sync.mjs --apply --finalize   # …y archiva las temporadas terminadas
+npm run cleanup                     # grupos sin miembros o sin apuestas (>30 días)
+npm run sync                        # cierra plazos vencidos, revisa Wikidata y recalcula puntos
+npm run sync -- --apply --finalize  # …y archiva las temporadas terminadas
 ```
 
 `sync.mjs` es lo que en el futuro hará una tarea programada; mientras tanto

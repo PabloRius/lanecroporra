@@ -38,7 +38,7 @@ await set("profiles/u1", { displayName: "Uno" });
 await db.doc("users/u3").update({ groups: ["C"] });
 
 const env = { ...process.env, FIREBASE_PROJECT_ID: "demo-necroporra", WIKIDATA_API: "http://127.0.0.1:8899/w/api.php", NODE_NO_WARNINGS: "1" };
-const run = async (c) => { console.log("\n$ " + c); const r = await sh(c, { env }); console.log(r.stdout, r.stderr); };
+const run = async (c) => { c = c.replace("node scripts", "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts"); console.log("\n$ " + c); const r = await sh(c, { env }); console.log(r.stdout, r.stderr); };
 await run("node scripts/sync.mjs");
 await run("node scripts/sync.mjs --apply --finalize");
 await run("node scripts/sync.mjs");
