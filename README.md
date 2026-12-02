@@ -40,43 +40,51 @@ npm run test:rules
 
 Necesita Java (el emulador de Firestore es un `.jar`).
 
+## Cómo funciona una temporada
+
+- Temporada **N**: las listas se envían hasta el **1 de febrero de N** (como
+  muy tarde; cada grupo puede fijar un cierre anterior). Al llegar la fecha el
+  grupo queda cerrado automáticamente: las reglas de Firestore dejan de
+  aceptar listas y las listas pasan a ser visibles para el grupo.
+- Puntúa cada famoso de tu lista que fallezca **entre el cierre y el 31 de
+  diciembre de N** (`src/lib/scoring.ts`, `src/lib/season.ts`).
+- Quien no envía lista sigue en el grupo pero no aparece en la clasificación.
+- Al acabar el año se **finaliza** la temporada: la clasificación se congela en
+  `groups/{id}/seasons/{N}`. Después el admin pulsa **«Empezar temporada N+1»**:
+  mismos miembros, listas en blanco, nuevo plazo el 1 de febrero.
+- El historial permite tablas de todos los tiempos por grupo, la trayectoria
+  de cada jugador en su perfil y el ranking global en `/admin`.
+
 ## Modelo de datos
 
 | Ruta | Contenido | Quién lee |
 | --- | --- | --- |
 | `users/{uid}` | email, rol, tier, grupos | el propio usuario y admins globales |
 | `profiles/{uid}` | nombre y foto | cualquier usuario logueado |
-| `groups/{id}` | nombre, estado, plazo, log | cualquier usuario logueado |
+| `groups/{id}` | nombre, temporada, estado, plazo, log | cualquier usuario logueado |
 | `groups/{id}/members/{uid}` | rol, puntos, nº de apuestas | miembros del grupo |
-| `groups/{id}/lists/{uid}` | apuestas | el dueño; el resto de miembros solo cuando se cierran las listas |
+| `groups/{id}/lists/{uid}` | apuestas de la temporada | el dueño; el resto de miembros cuando cierran las listas |
+| `groups/{id}/seasons/{año}` | clasificación final archivada | miembros del grupo |
 | `invites/{id}` | grupo + vista previa | cualquiera con el enlace |
 | `review-record/{wikidataId}` | famosos vigilados (índice global) | usuarios logueados / admins |
 
-Estados de un grupo: `draft` (se editan listas) → `activo` (listas cerradas,
-cuentan los puntos) → `finalizado` (clasificación congelada, hay ganador).
+## Mantenimiento (scripts con firebase-admin)
 
-Puntuación (`src/lib/scoring.ts`): 1 punto por famoso fallecido **después** del
-cierre de listas. Los puntos los escriben solo admins (de grupo o globales); un
-jugador no puede tocarse los suyos.
+Necesitan una clave de cuenta de servicio (Firebase Console → Configuración
+del proyecto → Cuentas de servicio). **No la subas al repo.** Todos simulan por
+defecto y solo escriben con `--apply`.
 
-## Despliegue de la versión 2 (reglas nuevas)
+```bash
+export GOOGLE_APPLICATION_CREDENTIALS=./service-account.json
+node scripts/cleanup-groups.mjs            # grupos sin miembros o sin apuestas (>30 días)
+node scripts/sync.mjs                      # cierra plazos vencidos, revisa Wikidata y recalcula puntos
+node scripts/sync.mjs --apply --finalize   # …y archiva las temporadas terminadas
+```
 
-El orden importa:
+`sync.mjs` es lo que en el futuro hará una tarea programada; mientras tanto
+el panel `/admin` tiene los mismos botones.
 
-1. **Migrar los datos** (mueve las listas a su propia colección, crea los
-   perfiles públicos, arregla contadores). Hace falta una clave de cuenta de
-   servicio (Firebase Console → Configuración del proyecto → Cuentas de
-   servicio → Generar clave). **No la subas al repo.**
+## Despliegue
 
-   ```bash
-   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json node scripts/migrate-v2.mjs          # simulación
-   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json node scripts/migrate-v2.mjs --apply  # aplicar
-   ```
-
-2. **Publicar las reglas**:
-
-   ```bash
-   npx firebase deploy --only firestore:rules
-   ```
-
-3. **Desplegar la web** (Vercel despliega solo al hacer push a `main`).
+1. Reglas: `npx firebase deploy --only firestore:rules`
+2. Web: Vercel despliega al hacer push a `main`.

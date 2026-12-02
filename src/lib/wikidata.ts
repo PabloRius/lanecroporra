@@ -1,4 +1,13 @@
-const API = "https://www.wikidata.org/w/api.php";
+// Se puede apuntar a un mock en pruebas (solo desde Node)
+const API =
+  (typeof process !== "undefined" && process.env?.WIKIDATA_API) ||
+  "https://www.wikidata.org/w/api.php";
+
+// Wikimedia pide un User-Agent descriptivo; el navegador no deja cambiarlo
+const HEADERS: Record<string, string> =
+  typeof window === "undefined"
+    ? { "User-Agent": "LaNecroporra/2.0 (https://lanecroporra.com)" }
+    : {};
 
 export type WikiPerson = {
   id: string;
@@ -77,7 +86,7 @@ async function getEntities(
     const url =
       `${API}?action=wbgetentities&ids=${chunk.join("|")}` +
       `&props=${props}&languages=es|en&format=json&origin=*`;
-    const res = await fetch(url, { signal });
+    const res = await fetch(url, { signal, headers: HEADERS });
     if (!res.ok) throw new Error(`Wikidata respondió ${res.status}`);
     const data = await res.json();
     Object.assign(result, data.entities ?? {});

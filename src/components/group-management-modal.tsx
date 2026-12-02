@@ -28,7 +28,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { endOfLocalDay, toDateInputValue } from "@/lib/dates";
+import { deadlineFromInput, toDateInputValue } from "@/lib/dates";
+import { listsOpen, seasonDeadlineCap } from "@/lib/season";
 import {
   closeGroupLists,
   deleteGroup,
@@ -37,6 +38,7 @@ import {
   promoteToAdmin,
   recomputeGroupPoints,
   setBetStatusAcrossGroup,
+  startNewSeason,
   updateGroup,
 } from "@/lib/firestore/groups";
 import { generateInvite } from "@/lib/firestore/invites";
@@ -89,9 +91,9 @@ export default function GroupManagementModal({
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [memberToKick, setMemberToKick] = useState<string | null>(null);
-  const [gameAction, setGameAction] = useState<"close" | "finalize" | null>(
-    null
-  );
+  const [gameAction, setGameAction] = useState<
+    "close" | "finalize" | "season" | null
+  >(null);
 
   const [groupName, setGroupName] = useState(group.name);
   const [groupDescription, setGroupDescription] = useState(group.description);
@@ -100,6 +102,8 @@ export default function GroupManagementModal({
   const [busy, setBusy] = useState(false);
 
   const isCreator = currentUser?.uid === group.creatorId;
+  const open = listsOpen(group);
+  const cap = seasonDeadlineCap(group.season);
 
   // Resumen de apuestas por famoso (por wikidataId, no por nombre)
   const betSummary = useMemo(() => {
@@ -187,13 +191,16 @@ export default function GroupManagementModal({
       return toast.error("El máximo de apuestas debe estar entre 1 y 100");
     }
     if (!deadline) return toast.error("Elige una fecha límite");
+    if (open && deadlineFromInput(deadline, cap) > cap) {
+      return toast.error(`La fecha límite no puede pasar del 1 de febrero de ${group.season}`);
+    }
 
     const ok = await run(
       () =>
         updateGroup(group.id, {
           name: groupName,
           description: groupDescription,
-          deadline: endOfLocalDay(deadline),
+          deadline: deadlineFromInput(deadline, cap),
           settings: { maxBets: parsedMax },
         }),
       "Cambios guardados",
@@ -216,6 +223,12 @@ export default function GroupManagementModal({
         () => finalizeGroup(group.id),
         "Temporada finalizada",
         "No se pudo finalizar el grupo"
+      );
+    } else if (action === "season") {
+      await run(
+        () => startNewSeason(group.id),
+        "¡Nueva temporada en marcha!",
+        "No se pudo empezar la temporada"
       );
     }
     await reloadGroups();
@@ -280,10 +293,10 @@ export default function GroupManagementModal({
               {activeTab === "invite" && (
                 <div className="space-y-4 w-full">
                   <h4 className="font-medium mb-2">Invitación Activa</h4>
-                  {group.status !== "draft" && (
+                  {!open && (
                     <p className="text-sm text-muted-foreground">
-                      Las listas ya están cerradas: el enlace no permite unirse
-                      a nadie nuevo.
+                      Las listas de esta temporada están cerradas: el enlace no
+                      deja entrar a nadie hasta la temporada siguiente.
                     </p>
                   )}
                   <Button
@@ -339,18 +352,22 @@ export default function GroupManagementModal({
                           min={1}
                           max={100}
                           value={maxBets}
-                          disabled={group.status !== "draft"}
+                          disabled={!open}
                           onChange={(e) => setMaxBets(e.target.value)}
                           className="mt-2"
                         />
                       </div>
                       <div className="flex flex-col justify-between">
-                        <Label htmlFor="deadline">Fecha Límite</Label>
+                        <Label htmlFor="deadline">
+                          Fecha límite (máx. 1 feb {group.season})
+                        </Label>
                         <Input
                           id="deadline"
                           type="date"
                           value={deadline}
-                          disabled={group.status !== "draft"}
+                          max={toDateInputValue(cap)}
+                          min={toDateInputValue(new Date())}
+                          disabled={!open}
                           onChange={(e) => setDeadline(e.target.value)}
                           className="mt-2"
                         />
@@ -443,7 +460,7 @@ export default function GroupManagementModal({
                 <div className="space-y-6 h-max w-full">
                   <h3 className="text-lg font-semibold">Estado del juego</h3>
 
-                  {group.status === "draft" && (
+                  {open && (
                     <Card>
                       <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
@@ -472,7 +489,7 @@ export default function GroupManagementModal({
                     </Card>
                   )}
 
-                  {group.status === "activo" && (
+                  {!open && group.status !== "finalizado" && (
                     <>
                       <Card>
                         <CardHeader>
@@ -511,10 +528,27 @@ export default function GroupManagementModal({
                   )}
 
                   {group.status === "finalizado" && (
-                    <p className="text-sm text-muted-foreground">
-                      La temporada ha terminado. La clasificación es
-                      definitiva.
-                    </p>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                          <RefreshCw className="w-4 h-4" /> Temporada{" "}
+                          {group.season + 1}
+                        </CardTitle>
+                        <CardDescription>
+                          Reutiliza el grupo: mismos miembros, listas en blanco
+                          y plazo hasta el 1 de febrero. La temporada{" "}
+                          {group.season} queda guardada en el historial.
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <Button
+                          disabled={busy}
+                          onClick={() => setGameAction("season")}
+                        >
+                          Empezar temporada {group.season + 1}
+                        </Button>
+                      </CardContent>
+                    </Card>
                   )}
                 </div>
               )}
@@ -531,7 +565,7 @@ export default function GroupManagementModal({
                     </p>
                   </div>
 
-                  {group.status === "draft" ? (
+                  {open ? (
                     <p className="text-sm text-muted-foreground">
                       Las listas son secretas hasta que se cierren, así que
                       todavía no puedes verlas.
@@ -698,12 +732,16 @@ export default function GroupManagementModal({
             <AlertDialogTitle>
               {gameAction === "close"
                 ? "¿Cerrar las listas?"
+                : gameAction === "season"
+                ? `¿Empezar la temporada ${group.season + 1}?`
                 : "¿Finalizar la temporada?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {gameAction === "close"
                 ? "Nadie podrá modificar su lista ni unirse al grupo."
-                : "La clasificación quedará congelada y se declarará el ganador."}
+                : gameAction === "season"
+                ? "Se borran las listas actuales (quedan en el historial) y todos empiezan de cero."
+                : "La clasificación quedará congelada, se declarará el ganador y se guardará en el historial."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -1,22 +1,13 @@
 "use client";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // Asumiendo que tienes estos componentes
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/status-badge";
 import { getGroupSummary, GroupSummary } from "@/lib/firestore/groups";
 import { removeGroupFromUser } from "@/lib/firestore/users";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
-import {
-  Crown,
-  Home,
-  Loader2,
-  Plus,
-  User as UserIcon,
-  Users,
-  X,
-} from "lucide-react";
+import { Crown, Loader2, Plus, Users, X } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -26,27 +17,23 @@ import {
 } from "react";
 
 interface SidebarContextValue {
-  toggle: () => void;
   setOpen: () => void;
   setClose: () => void;
   reloadGroups: () => Promise<void>;
 }
 
 const SidebarContext = createContext<SidebarContextValue>({
-  toggle: () => {},
   setOpen: () => {},
   setClose: () => {},
   reloadGroups: async () => {},
 });
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const [isOpen, setIsOpen] = useState<boolean>(true);
+  const [isOpen, setIsOpen] = useState(false);
   const { currentUser, userDoc, loading, reloadUserDoc } = useAuth();
   const [groups, setGroups] = useState<GroupSummary[] | undefined>(undefined);
-
   const params = useParams();
-  const router = useRouter();
-  const currentGroupId = params.groupId as string;
+  const currentGroupId = params.groupId as string | undefined;
 
   const fetchData = useCallback(async () => {
     if (!currentUser || !userDoc) {
@@ -71,194 +58,120 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
         }
       })
     );
-    setGroups(fetched.filter((g): g is GroupSummary => g !== null));
+    setGroups(
+      fetched
+        .filter((g): g is GroupSummary => g !== null)
+        .sort((a, b) => b.season - a.season || a.name.localeCompare(b.name))
+    );
   }, [currentUser, userDoc]);
-
-  const reloadGroups = useCallback(async () => {
-    // Recargar el usuario dispara fetchData con la lista de grupos al día
-    await reloadUserDoc();
-  }, [reloadUserDoc]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  const setClose = () => setIsOpen(false);
-  const setOpen = () => setIsOpen(true);
-  const toggle = () => setIsOpen((prev) => !prev);
+  // Cerrar el cajón al cambiar de grupo en móvil
+  useEffect(() => setIsOpen(false), [currentGroupId]);
+
+  const reloadGroups = useCallback(async () => {
+    await reloadUserDoc(); // dispara fetchData con la lista de grupos al día
+  }, [reloadUserDoc]);
 
   if (loading || groups === undefined) {
     return (
-      <div className="flex h-screen w-full justify-center items-center">
+      <div className="flex flex-1 items-center justify-center">
         <Loader2 className="animate-spin" />
       </div>
     );
   }
-
-  // El layout del dashboard ya redirige a /login si no hay sesión
-  if (!currentUser || !userDoc) {
-    return null;
-  }
-
-  const handleGroupSelect = (groupId: string) => {
-    router.push(`/dashboard/${groupId}`);
-    if (window.innerWidth < 1024) setClose();
-  };
+  if (!currentUser || !userDoc) return null;
 
   return (
     <SidebarContext.Provider
-      value={{ toggle, setOpen, setClose, reloadGroups }}
+      value={{
+        setOpen: () => setIsOpen(true),
+        setClose: () => setIsOpen(false),
+        reloadGroups,
+      }}
     >
-      <div className="flex min-h-screen bg-background relative overflow-hidden">
-        {/* Overlay para móviles */}
+      <div className="relative flex h-[calc(100dvh-3.5rem)] overflow-hidden">
         {isOpen && (
           <div
-            className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-            onClick={() => setClose()}
+            className="fixed inset-0 top-14 z-40 bg-black/50 lg:hidden"
+            onClick={() => setIsOpen(false)}
           />
         )}
 
-        {/* Sidebar Principal */}
         <aside
-          className={`
-            ${isOpen ? "translate-x-0" : "-translate-x-full"}
-            lg:translate-x-0 transition-transform duration-300 ease-in-out
-            fixed lg:relative z-50 lg:z-auto
-            w-80 h-dvh flex flex-col
-            border-r border-border bg-card
-          `}
+          className={cn(
+            "fixed bottom-0 top-14 z-50 flex w-[19rem] max-w-[85vw] flex-col border-r-2 border-ink bg-sidebar transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0",
+            isOpen ? "translate-x-0" : "-translate-x-full"
+          )}
         >
-          {/* Header del Sidebar */}
-          <div className="p-4 border-b border-border shrink-0">
-            <div className="flex items-center justify-between mb-4">
-              <h1 className="text-xl font-bold">Mis Grupos</h1>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="lg:hidden"
-                onClick={() => setClose()}
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
-            <Link
-              href="/dashboard/create-group"
-              onClick={() => window.innerWidth < 1024 && setClose()}
+          <div className="flex items-center justify-between border-b border-ink px-4 py-3">
+            <h2 className="text-lg font-black">Mis grupos</h2>
+            <button
+              className="grid h-8 w-8 place-items-center rounded-sm hover:bg-accent lg:hidden"
+              onClick={() => setIsOpen(false)}
+              aria-label="Cerrar"
             >
-              <Button size="sm" className="w-full">
-                <Plus className="w-4 h-4 mr-2" />
-                Nuevo Grupo
-              </Button>
-            </Link>
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          {/* Lista de Grupos (Área Scrolleable) */}
-          <div className="flex-1 overflow-y-auto custom-scrollbar">
+          <nav className="flex-1 overflow-y-auto">
             {groups.length === 0 ? (
-              <div className="p-8 text-center text-muted-foreground italic text-sm">
-                No te has unido a ningún grupo todavía.
-              </div>
+              <p className="p-6 text-sm italic text-muted-foreground">
+                Todavía no estás en ningún grupo. Crea uno o pide un enlace de
+                invitación.
+              </p>
             ) : (
               groups.map((group) => {
-                const isActive = currentGroupId === group.id;
-                const isCreator = group.creatorId === currentUser.uid;
-
+                const active = currentGroupId === group.id;
                 return (
-                  <div
+                  <Link
                     key={group.id}
-                    className={`p-4 border-b border-border cursor-pointer hover:bg-muted/50 transition-colors relative ${
-                      isActive ? "bg-muted border-r-4 border-r-primary" : ""
-                    }`}
-                    onClick={() => handleGroupSelect(group.id)}
+                    href={`/dashboard/${group.id}`}
+                    className={cn(
+                      "block border-b border-border px-4 py-3 hover:bg-accent",
+                      active && "bg-accent shadow-[inset_4px_0_0_var(--blood)]"
+                    )}
                   >
-                    <div className="flex items-center justify-between mb-1 gap-2">
-                      <h3 className="font-semibold text-sm truncate">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-serif text-[15px] font-bold leading-tight">
                         {group.name}
-                      </h3>
-                      {isCreator && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] px-1 py-0 h-4 bg-primary/5 text-primary border-primary/20 flex gap-0.5 items-center"
-                        >
-                          <Crown className="w-2.5 h-2.5" />
-                          Creador
-                        </Badge>
+                      </span>
+                      {group.creatorId === currentUser.uid && (
+                        <Crown
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          aria-label="Creador"
+                        />
                       )}
                     </div>
-                    <p className="text-[11px] text-muted-foreground line-clamp-1 mb-2">
-                      {group.description}
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                      <div className="flex items-center gap-1">
-                        <Users className="w-3 h-3" />
-                        {group.memberCount}{" "}
-                        {group.memberCount === 1 ? "miembro" : "miembros"}
-                      </div>
-                      <span
-                        className={`capitalize font-bold ${
-                          group.status === "activo" ? "text-green-500" : ""
-                        }`}
-                      >
-                        {group.status}
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <StatusBadge group={group} />
+                      <span className="kicker flex items-center gap-1">
+                        <Users className="h-3 w-3" />
+                        {group.memberCount} · {group.season}
                       </span>
                     </div>
-                  </div>
+                  </Link>
                 );
               })
             )}
-          </div>
+          </nav>
 
-          {/* Footer del Sidebar (Información de Usuario) */}
-          <div className="p-4 border-t border-border bg-muted/20 shrink-0">
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-3 mb-2">
-                <Avatar className="h-9 w-9 border border-border">
-                  <AvatarImage src={userDoc.photoURL} />
-                  <AvatarFallback className="text-xs bg-primary/10">
-                    {userDoc.displayName?.substring(0, 2).toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold truncate">
-                    {userDoc.displayName}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground truncate uppercase tracking-tighter">
-                    {userDoc.tier || "Free Tier"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <Link href="/" className="w-full">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full text-[11px] h-8"
-                  >
-                    <Home className="w-3 h-3 mr-1.5" /> Inicio
-                  </Button>
-                </Link>
-                <Link
-                  href="/profile"
-                  className="w-full"
-                  onClick={() => window.innerWidth < 1024 && setClose()}
-                >
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full text-[11px] h-8"
-                  >
-                    <UserIcon className="w-3 h-3 mr-1.5" /> Perfil
-                  </Button>
-                </Link>
-              </div>
-            </div>
+          <div className="border-t border-ink p-3">
+            <Link
+              href="/dashboard/create-group"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-sm bg-primary text-sm font-semibold text-primary-foreground hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" />
+              Nuevo grupo
+            </Link>
           </div>
         </aside>
 
-        {/* Área de Contenido Principal */}
-        {/* pb-24: que el botón flotante no tape el final del contenido */}
-        <main className="flex-1 h-dvh overflow-y-auto overflow-x-hidden relative pb-24">
+        <main className="relative flex-1 overflow-y-auto overflow-x-hidden">
           {children}
         </main>
       </div>

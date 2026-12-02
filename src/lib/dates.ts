@@ -40,10 +40,12 @@ export function toDateInputValue(date: Date): string {
 
 export function formatDate(date: Date | null | undefined, withTime = false) {
   if (!date || isNaN(date.getTime())) return "—";
+  // Siempre en hora peninsular: los plazos del juego se fijan en Madrid
   return new Intl.DateTimeFormat("es-ES", {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: "Europe/Madrid",
     ...(withTime && { hour: "2-digit", minute: "2-digit" }),
   }).format(date);
 }
@@ -81,4 +83,14 @@ export function timeAgo(date: Date): string {
   }
   if (diff < 172800) return "Ayer";
   return `Hace ${Math.floor(diff / 86400)} días`;
+}
+
+/**
+ * Valor de <input type="date"> -> fecha límite real. Si es el día del tope
+ * (1 de febrero) usa el tope exacto (fin del día en Madrid), sea cual sea la
+ * zona horaria del navegador.
+ */
+export function deadlineFromInput(value: string, cap: Date): Date {
+  if (value === toDateInputValue(cap)) return cap;
+  return endOfLocalDay(value);
 }

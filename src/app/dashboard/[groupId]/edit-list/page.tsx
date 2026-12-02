@@ -1,37 +1,25 @@
 "use client";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { BetRow } from "@/components/group/bet-row";
 import { Input } from "@/components/ui/input";
 import { useDebounce } from "@/hooks/useDebounce";
-import { getTimeLeft } from "@/lib/dates";
+import { formatDate, getTimeLeft } from "@/lib/dates";
 import { getGroupById, saveList } from "@/lib/firestore/groups";
+import { listsOpen } from "@/lib/season";
+import { cn } from "@/lib/utils";
 import { searchPeople, WikiPerson } from "@/lib/wikidata";
 import { BetDoc } from "@/models/Bet";
 import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import {
-  AlertCircle,
   ArrowLeft,
-  CheckCircle,
-  Clock,
-  Info,
+  Check,
   Loader2,
   Lock,
   Plus,
   Save,
   Search,
-  Timer,
-  Trash2,
-  Users,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -163,314 +151,218 @@ export default function EditListPage({
 
   if (groupData === undefined || loading) {
     return (
-      <div className="flex flex-1 w-full items-center justify-center">
+      <div className="flex h-full items-center justify-center">
         <Loader2 className="animate-spin" />
       </div>
     );
   }
 
-  if (groupData === null) {
+  if (!groupData || !currentUser || !groupData.members?.[currentUser.uid]) {
     return (
-      <div className="min-h-screen flex flex-1 items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold mb-4">Grupo no encontrado</h1>
-          <Button asChild>
-            <Link href="/dashboard">Volver al Dashboard</Link>
-          </Button>
-        </div>
+      <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+        <h1 className="text-3xl font-black">
+          {groupData === null ? "Grupo no encontrado" : "No eres miembro de este grupo"}
+        </h1>
+        <Link href="/dashboard" className="underline underline-offset-4">
+          Volver a mis grupos
+        </Link>
       </div>
     );
   }
 
-  if (!currentUser || !groupData.members?.[currentUser.uid]) {
-    return (
-      <div className="min-h-screen flex flex-1 items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold mb-4">Acceso Denegado</h1>
-          <p className="text-muted-foreground mb-4">
-            No tienes permiso para editar esta lista.
-          </p>
-          <Button asChild>
-            <Link href="/dashboard">Volver al Dashboard</Link>
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
+  const open = listsOpen(groupData);
   const timeLeft = getTimeLeft(groupData.deadline);
-  const isExpired = timeLeft.expired;
-  const isGroupActive = groupData.status === "activo";
-  const isReadOnly = groupData.status !== "draft";
-  const isProrroga = isExpired && !isReadOnly;
-  const totalDaysLeft = timeLeft.months * 30 + timeLeft.days;
+  const daysLeft = timeLeft.months * 30 + timeLeft.days;
+  const full = bets.length >= maxBets;
 
   return (
-    <div className="flex flex-col flex-1 min-h-dvh bg-background">
-      {/* Header */}
-      <div className="sticky top-0 z-10 bg-card border-b border-border container mx-auto md:px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="sm" asChild>
-            <Link href={`/dashboard/${groupId}`}>
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Volver
+    <div className="paper min-h-full">
+      {/* Cabecera fija con el guardado */}
+      <div className="sticky top-0 z-10 border-b-2 border-ink bg-background/95 px-4 py-3 backdrop-blur sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              href={`/dashboard/${groupId}`}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-sm border border-ink hover:bg-accent"
+              aria-label="Volver al grupo"
+            >
+              <ArrowLeft className="h-4 w-4" />
             </Link>
-          </Button>
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold truncate">
-              {groupData.name}
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              {isReadOnly ? "Consultando mi lista" : "Editando mi lista"}
-            </p>
+            <div className="min-w-0">
+              <p className="kicker truncate">
+                {groupData.name} · Temporada {groupData.season}
+              </p>
+              <h1 className="truncate text-xl font-black sm:text-2xl">
+                {open ? "Tu lista" : "Tu lista (cerrada)"}
+              </h1>
+            </div>
           </div>
-        </div>
-
-        <div className="flex flex-col px-4 md:px-0 sm:flex-row sm:items-center gap-3 sm:gap-4">
-          {!isReadOnly && (
-            <Button
+          {open ? (
+            <button
               onClick={handleSave}
               disabled={!hasChanges || saving}
-              className="flex items-center gap-2 w-full sm:w-auto"
+              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40"
             >
-              {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              {saving ? "Guardando..." : "Guardar Lista"}
-            </Button>
-          )}
-          {isReadOnly && (
-            <Badge
-              variant="outline"
-              className="text-green-600 border-green-200 bg-green-50 dark:bg-green-950/20 gap-1 py-1"
-            >
-              <Lock className="w-3 h-3" /> Lista Validada
-            </Badge>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              <span className="hidden sm:inline">{saving ? "Guardando..." : "Guardar lista"}</span>
+              <span className="sm:hidden">Guardar</span>
+            </button>
+          ) : (
+            <span className="kicker flex shrink-0 items-center gap-1">
+              <Lock className="h-3 w-3" /> Sellada
+            </span>
           )}
         </div>
       </div>
 
-      <div className="md:container mx-auto w-full h-auto px-4 py-6">
-        <div
-          className={`grid grid-cols-1 ${
-            isReadOnly ? "max-w-2xl mx-auto" : "lg:grid-cols-2"
-          } h-full gap-6`}
-        >
-          {/* Current List */}
-          <div className="space-y-4">
-            <Card className={isReadOnly ? "border-green-100 shadow-sm" : ""}>
-              <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                  <span className="text-lg">Mi Selección</span>
-                  <Badge
-                    variant={bets.length === maxBets ? "default" : "secondary"}
-                  >
-                    {bets.length} / {maxBets}
-                  </Badge>
-                </CardTitle>
-                <CardDescription>
-                  {isReadOnly
-                    ? "El período de edición ha finalizado. Esta es tu lista oficial para el año."
-                    : `Añade hasta ${maxBets} famosos.`}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {bets.length === 0 ? (
-                  <div className="text-center py-8 text-muted-foreground italic">
-                    <Users className="w-12 h-12 mx-auto mb-4 opacity-20" />
-                    <p>No seleccionaste a nadie.</p>
-                  </div>
-                ) : (
-                  <div className="max-h-[50vh] flex overflow-y-auto">
-                    <ul className="space-y-3 w-full">
-                      {bets.map((bet, index) => (
-                        <li
-                          key={bet.wikidataId}
-                          className="flex w-full items-center justify-between p-4 rounded-xl border bg-card transition-all"
-                        >
-                          <div className="flex items-center gap-4 min-w-0">
-                            <span className="text-sm font-black text-muted-foreground/50 w-4">
-                              {index + 1}
-                            </span>
-                            <div className="min-w-0">
-                              <p
-                                className={`font-bold truncate ${
-                                  bet.status === "deceased"
-                                    ? "line-through text-red-600"
-                                    : ""
-                                }`}
-                              >
-                                {bet.name}
-                              </p>
-                              <p className="text-xs text-muted-foreground truncate capitalize">
-                                {bet.snippet} •{" "}
-                                {bet.age != null
-                                  ? `${bet.age} años`
-                                  : "Edad desconocida"}
-                                {bet.status === "deceased" && " • Fallecido/a"}
-                              </p>
-                            </div>
-                          </div>
-                          {!isReadOnly && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => removeBet(index)}
-                              aria-label={`Quitar a ${bet.name}`}
-                              className="text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Avisos de plazo */}
-            {isGroupActive ? (
-              <Alert className="border-green-200 bg-green-50 dark:bg-green-950/20">
-                <CheckCircle className="h-4 w-4 text-green-600" />
-                <AlertDescription className="text-green-800 dark:text-green-300 font-medium">
-                  <strong>Juego en curso:</strong> Las listas están selladas y
-                  los puntos se están contabilizando. ¡Buena suerte!
-                </AlertDescription>
-              </Alert>
-            ) : groupData.status === "finalizado" ? (
-              <Alert>
-                <Lock className="h-4 w-4" />
-                <AlertDescription>
-                  Esta temporada ha terminado.
-                </AlertDescription>
-              </Alert>
-            ) : isProrroga ? (
-              <Alert className="border-amber-200 bg-amber-50 dark:bg-amber-950/20">
-                <Timer className="h-4 w-4 text-amber-600 animate-pulse" />
-                <AlertDescription className="text-amber-800 dark:text-amber-300">
-                  <strong>Período de Prórroga:</strong> El tiempo oficial ha
-                  terminado, pero el administrador aún no ha cerrado el grupo.
-                  ¡Aprovecha para guardar tus cambios ahora!
-                </AlertDescription>
-              </Alert>
-            ) : (
-              totalDaysLeft < 7 && (
-                <Alert className="border-yellow-200 bg-yellow-50 dark:bg-yellow-950/20">
-                  <Clock className="h-4 w-4 text-yellow-600" />
-                  <AlertDescription>
-                    {totalDaysLeft === 0
-                      ? `Quedan ${timeLeft.hours} horas.`
-                      : `Quedan ${totalDaysLeft} ${
-                          totalDaysLeft === 1 ? "día" : "días"
-                        }.`}{" "}
-                    Asegúrate de completar tu lista antes del cierre.
-                  </AlertDescription>
-                </Alert>
-              )
-            )}
-
-            {!isReadOnly && bets.some((b) => b.status === "deceased") && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertDescription>
-                  Alguien de tu lista ha fallecido antes de empezar el juego y
-                  no puntuará. Cámbialo antes del cierre.
-                </AlertDescription>
-              </Alert>
-            )}
+      <div className="grid gap-8 px-4 py-6 sm:px-6 lg:grid-cols-2 lg:px-8">
+        {/* Mi selección */}
+        <section>
+          <div className="mb-3 flex items-end justify-between">
+            <h2 className="text-2xl font-black">Mi selección</h2>
+            <span className={cn("num font-serif text-2xl font-black", full && "text-blood")}>
+              {bets.length}/{maxBets}
+            </span>
+          </div>
+          {/* Barra de capacidad */}
+          <div className="mb-4 flex gap-1" aria-hidden>
+            {Array.from({ length: maxBets }).map((_, i) => (
+              <span
+                key={i}
+                className={cn("h-1.5 flex-1", i < bets.length ? "bg-ink" : "bg-border")}
+              />
+            ))}
           </div>
 
-          {/* Buscador */}
-          {!isReadOnly && (
-            <div className="h-full">
-              <Card className="h-full flex flex-col">
-                <CardHeader>
-                  <CardTitle className="text-lg">Buscador de Famosos</CardTitle>
-                  <CardDescription>
-                    Solo se permiten personas vivas.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex-1 flex flex-col gap-4 overflow-hidden">
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4" />
-                    <Input
-                      placeholder="Ej: Julio Iglesias, Clint Eastwood..."
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="pl-10 h-11"
-                      aria-label="Buscar famoso"
-                    />
-                    {searching && (
-                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
-                    )}
+          {bets.length === 0 ? (
+            <p className="border-y-2 border-ink py-10 text-center font-serif italic text-muted-foreground">
+              {open ? "Busca a tus candidatos y añádelos aquí." : "No enviaste lista."}
+            </p>
+          ) : open ? (
+            <ul className="border-y-2 border-ink bg-card">
+              {bets.map((bet, index) => (
+                <li
+                  key={bet.wikidataId}
+                  className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0"
+                >
+                  <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className={cn("truncate font-medium", bet.status === "deceased" && "text-blood line-through")}>
+                      {bet.name}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground first-letter:uppercase">
+                      {bet.snippet}
+                      {bet.age != null && ` · ${bet.age} años`}
+                      {bet.status === "deceased" && " · ya ha fallecido, cámbialo"}
+                    </p>
                   </div>
-
-                  <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
-                    {suggestions.length > 0 ? (
-                      <ul className="space-y-2">
-                        {suggestions.map((person) => {
-                          const isInList = bets.some(
-                            (b) => b.wikidataId === person.wikidataId
-                          );
-                          const canAdd =
-                            person.isAlive && bets.length < maxBets && !isInList;
-
-                          return (
-                            <li key={person.id}>
-                              <button
-                                type="button"
-                                disabled={!canAdd}
-                                onClick={() => addBet(person)}
-                                className={`w-full text-left flex items-center justify-between p-3 rounded-lg border transition-all ${
-                                  isInList
-                                    ? "bg-green-50 dark:bg-green-950/20 border-green-200 opacity-60"
-                                    : canAdd
-                                    ? "hover:border-primary hover:bg-muted/50 cursor-pointer"
-                                    : "opacity-40 grayscale cursor-not-allowed"
-                                }`}
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <p className="font-semibold text-sm truncate">
-                                    {person.name}
-                                  </p>
-                                  <p className="text-[11px] text-muted-foreground truncate uppercase tracking-wider font-medium">
-                                    {person.snippet} •{" "}
-                                    {person.age ?? "??"} años
-                                    {!person.isAlive && " • Fallecido/a"}
-                                  </p>
-                                </div>
-                                {isInList ? (
-                                  <CheckCircle className="w-5 h-5 text-green-500" />
-                                ) : (
-                                  <Plus className="w-5 h-5 text-muted-foreground" />
-                                )}
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : (
-                      debouncedSearch.length >= 2 &&
-                      !searching && (
-                        <div className="text-center py-10 text-muted-foreground">
-                          <Info className="w-8 h-8 mx-auto mb-2 opacity-20" />
-                          <p className="text-sm">
-                            No se encontraron resultados para &quot;
-                            {debouncedSearch}&quot;
-                          </p>
-                        </div>
-                      )
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+                  <button
+                    onClick={() => removeBet(index)}
+                    aria-label={`Quitar a ${bet.name}`}
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-blood"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="border-y-2 border-ink bg-card px-3">
+              {bets.map((bet, i) => (
+                <BetRow key={bet.wikidataId} bet={bet} group={groupData} index={i} open={false} />
+              ))}
+            </ul>
           )}
-        </div>
+
+          <p className="mt-4 text-sm text-muted-foreground">
+            {open ? (
+              <>
+                Plazo: <strong className="text-foreground">{formatDate(groupData.deadline, true)}</strong>{" "}
+                ({daysLeft > 0 ? `${daysLeft} ${daysLeft === 1 ? "día" : "días"}` : `${timeLeft.hours} h`}). Puedes
+                cambiarla las veces que quieras hasta entonces. Nadie la verá antes del cierre.
+              </>
+            ) : (
+              "El plazo terminó. Esta es tu lista oficial de la temporada."
+            )}
+          </p>
+        </section>
+
+        {/* Buscador */}
+        {open && (
+          <section className="lg:sticky lg:top-20 lg:self-start">
+            <h2 className="mb-1 text-2xl font-black">Buscar famosos</h2>
+            <p className="mb-3 text-sm text-muted-foreground">
+              Resultados de Wikidata. Solo se pueden elegir personas vivas.
+            </p>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Ej: Raphael, Clint Eastwood…"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="h-12 rounded-sm border-2 border-ink bg-card pl-10 text-base"
+                aria-label="Buscar famoso"
+              />
+              {searching && (
+                <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+              )}
+            </div>
+
+            <div className="mt-3 max-h-[60vh] overflow-y-auto">
+              {suggestions.length > 0 ? (
+                <ul className="border-t border-ink">
+                  {suggestions.map((person) => {
+                    const inList = bets.some((b) => b.wikidataId === person.wikidataId);
+                    const canAdd = person.isAlive && !full && !inList;
+                    return (
+                      <li key={person.id} className="border-b border-border">
+                        <button
+                          type="button"
+                          disabled={!canAdd}
+                          onClick={() => addBet(person)}
+                          className={cn(
+                            "flex w-full items-center gap-3 px-2 py-2.5 text-left",
+                            canAdd ? "hover:bg-accent" : "cursor-not-allowed opacity-50"
+                          )}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className={cn("truncate font-medium", !person.isAlive && "line-through")}>
+                              {person.name}
+                            </p>
+                            <p className="truncate text-xs text-muted-foreground first-letter:uppercase">
+                              {person.snippet}
+                              {person.age != null && ` · ${person.age} años`}
+                              {!person.isAlive && " · fallecido/a"}
+                            </p>
+                          </div>
+                          {inList ? (
+                            <Check className="h-4 w-4 shrink-0" />
+                          ) : (
+                            <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                debouncedSearch.length >= 2 &&
+                !searching && (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    Nadie con ese nombre en Wikidata.
+                  </p>
+                )
+              )}
+            </div>
+            {full && (
+              <p className="mt-3 text-sm text-blood">
+                Lista completa. Quita a alguien para añadir a otra persona.
+              </p>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

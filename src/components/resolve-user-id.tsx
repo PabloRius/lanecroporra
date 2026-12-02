@@ -1,29 +1,25 @@
 "use client";
+
 import { resolveUserId } from "@/lib/firestore/users";
 import { useEffect, useState } from "react";
 
-export function ResolveUserId({ userId }: { userId: string }) {
-  const [userName, setUserName] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+export function ResolveUserId({ userId, inline }: { userId: string; inline?: boolean }) {
+  const [name, setName] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    async function fetchUserName() {
-      try {
-        const name = await resolveUserId(userId);
-        setUserName(name);
-      } catch (error) {
-        console.error("Error resolving user ID:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchUserName();
+    let cancelled = false;
+    resolveUserId(userId)
+      .then((n) => !cancelled && setName(n))
+      .catch(() => !cancelled && setName(null));
+    return () => {
+      cancelled = true;
+    };
   }, [userId]);
 
-  if (loading) {
-    return <div className="text-muted-foreground">…</div>;
-  }
-
-  return <div className="truncate">{userName || "Usuario desconocido"}</div>;
+  const text = name === undefined ? "…" : name ?? "Usuario desconocido";
+  return inline ? (
+    <strong className="text-foreground">{text}</strong>
+  ) : (
+    <div className="truncate">{text}</div>
+  );
 }

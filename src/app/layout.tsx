@@ -1,4 +1,4 @@
-import { FloatingMenu } from "@/components/floating-menu";
+import { SiteNav } from "@/components/site-nav";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/providers/auth-provider";
 import { Analytics } from "@vercel/analytics/next";
@@ -73,18 +73,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html
+      lang="es"
+      suppressHydrationWarning
+      className={`${GeistSans.variable} ${GeistMono.variable} ${playfair.variable}`}
+    >
       <head>
         <meta charSet="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <style>{`
-html {
-  font-family: ${GeistSans.style.fontFamily};
-  --font-sans: ${GeistSans.variable};
-  --font-mono: ${GeistMono.variable};
-  --font-serif: ${playfair.variable};
-}
-        `}</style>
 
         <script
           type="application/ld+json"
@@ -106,10 +102,7 @@ html {
         />
       </head>
       <body
-        className={
-          playfair.variable +
-          " flex flex-col min-h-screen bg-white dark:bg-black transition-colors duration-300"
-        }
+        className="flex flex-col min-h-dvh"
       >
         <AuthProvider>
           <ThemeProvider
@@ -118,9 +111,15 @@ html {
             enableSystem
             disableTransitionOnChange
           >
+            <SiteNav />
             {children}
-            <FloatingMenu />
-            <Toaster />
+            <Toaster
+              position="bottom-center"
+              toastOptions={{
+                className:
+                  "!rounded-sm !border-2 !border-ink !bg-card !text-foreground !font-sans",
+              }}
+            />
           </ThemeProvider>
         </AuthProvider>
         <Analytics />

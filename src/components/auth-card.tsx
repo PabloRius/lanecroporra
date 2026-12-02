@@ -1,85 +1,71 @@
 "use client";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
+
 import { auth } from "@/lib/firebase/clientApp";
 import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
-import { Chrome } from "lucide-react";
-import { Button } from "./ui/button";
+import { Loader2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 
 export function AuthCard() {
+  const [busy, setBusy] = useState(false);
+
   const handleSignIn = async () => {
     const provider = new GoogleAuthProvider();
-
-    provider.setCustomParameters({
-      prompt: "select_account",
-    });
-
+    provider.setCustomParameters({ prompt: "select_account" });
+    setBusy(true);
     try {
       // El AuthProvider crea el usuario y su perfil al detectar la sesión
       await signInWithPopup(auth, provider);
     } catch (error) {
-      console.error("Error al iniciar sesión:", error);
+      const code = (error as { code?: string })?.code;
+      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        console.error("Error al iniciar sesión:", error);
+        toast.error(
+          code === "auth/popup-blocked"
+            ? "El navegador ha bloqueado la ventana de Google. Permite las ventanas emergentes."
+            : "No se pudo iniciar sesión. Inténtalo de nuevo."
+        );
+      }
+    } finally {
+      setBusy(false);
     }
   };
+
   return (
-    <Card className="border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl sm:text-3xl font-bold text-black dark:text-white font-serif">
-          La Necroporra
-        </CardTitle>
-        <CardDescription className="text-gray-600 dark:text-gray-400">
-          Inicia sesión para crear o unirte a una party
-        </CardDescription>
-      </CardHeader>
+    <div className="esquela bg-card px-6 py-10 text-center sm:px-10">
+      <p className="kicker">Acceso de jugadores</p>
+      <h1 className="mt-3 text-4xl font-black">Firma aquí</h1>
+      <p className="mx-auto mt-3 max-w-xs text-sm text-muted-foreground">
+        Entra con tu cuenta de Google para crear un grupo o unirte al de tus
+        amigos.
+      </p>
 
-      <CardContent className="space-y-6">
-        {/* Google Login Button */}
-        <Button
-          onClick={handleSignIn}
-          className="w-full bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-white border border-gray-300 dark:border-gray-600 h-12"
-          size="lg"
-        >
-          <Chrome className="h-5 w-5 mr-3" />
-          Continuar con Google
-        </Button>
+      <button
+        type="button"
+        onClick={handleSignIn}
+        disabled={busy}
+        className="mt-8 inline-flex h-12 w-full items-center justify-center gap-3 rounded-sm bg-primary px-6 font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+      >
+        {busy ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden>
+            <path
+              fill="currentColor"
+              d="M21.35 11.1H12v2.98h5.35c-.23 1.4-1.66 4.1-5.35 4.1-3.22 0-5.85-2.67-5.85-5.95S8.78 6.28 12 6.28c1.83 0 3.06.78 3.76 1.45l2.57-2.48C16.68 3.7 14.55 2.8 12 2.8 6.92 2.8 2.8 6.92 2.8 12s4.12 9.2 9.2 9.2c5.31 0 8.83-3.73 8.83-8.99 0-.6-.06-1.06-.13-1.51z"
+            />
+          </svg>
+        )}
+        Continuar con Google
+      </button>
 
-        <div className="relative">
-          <Separator className="bg-gray-200 dark:bg-gray-700" />
-          <div className="absolute inset-0 flex items-center justify-center">
-            <span className="bg-white dark:bg-gray-900 px-3 text-sm text-gray-500 dark:text-gray-400">
-              ¿Por qué Google?
-            </span>
-          </div>
-        </div>
+      <div className="rule-double my-8" />
 
-        {/* Info Section */}
-        <div className="space-y-3 text-sm text-gray-600 dark:text-gray-400">
-          <div className="flex items-start gap-3">
-            <div className="w-2 h-2 bg-black dark:bg-white rounded-full mt-2 flex-shrink-0"></div>
-            <span>Acceso rápido y seguro sin crear otra contraseña</span>
-          </div>
-          <div className="flex items-start gap-3">
-            <div className="w-2 h-2 bg-black dark:bg-white rounded-full mt-2 flex-shrink-0"></div>
-            <span>Solo usamos tu email y nombre para identificarte</span>
-          </div>
-          <div className="flex items-start gap-3">
-            <div className="w-2 h-2 bg-black dark:bg-white rounded-full mt-2 flex-shrink-0"></div>
-            <span>No accedemos a ningún otro dato de tu cuenta</span>
-          </div>
-        </div>
-
-        {/* Terms */}
-        <div className="text-xs text-gray-500 dark:text-gray-400 text-center">
-          Al continuar, aceptas y entiendes que este juego es solo
-          entretenimiento y no pretende faltar al respeto a nadie.
-        </div>
-      </CardContent>
-    </Card>
+      <ul className="space-y-2 text-left text-sm text-muted-foreground">
+        <li>† Solo guardamos tu nombre, tu foto y tu email.</li>
+        <li>† Los demás jugadores solo ven tu nombre.</li>
+        <li>† Es un juego. No le deseamos el mal a nadie.</li>
+      </ul>
+    </div>
   );
 }

@@ -1,19 +1,23 @@
-import { BetDoc } from "@/models/Bet";
-import { GroupDoc } from "@/models/Group";
+import type { BetDoc } from "../models/Bet";
+import { gameStart, groupSeason, seasonEnd, type SeasonInfo } from "./season.ts";
 
-/** Momento a partir del cual las muertes puntúan. */
-export function gameStart(group: Pick<GroupDoc, "closedAt" | "deadline">) {
-  return group.closedAt ?? group.deadline ?? null;
-}
+export { gameStart };
 
-/** ¿Esta apuesta puntúa? Solo si murió con el juego ya empezado. */
-export function betScores(bet: BetDoc, start: Date | null): boolean {
+/**
+ * ¿Esta apuesta puntúa? Solo si murió entre el cierre de listas y el final del
+ * año de la temporada. Las marcadas a mano sin fecha cuentan.
+ */
+export function betScores(bet: BetDoc, group: SeasonInfo): boolean {
   if (bet.status !== "deceased") return false;
-  if (!start || !bet.diedAt) return true; // marcado manual sin fecha
-  return new Date(bet.diedAt).getTime() >= start.getTime();
+  if (!bet.diedAt) return true;
+  const died = new Date(bet.diedAt).getTime();
+  return (
+    died >= gameStart(group).getTime() &&
+    died < seasonEnd(groupSeason(group)).getTime()
+  );
 }
 
-/** Puntos de una lista: 1 punto por cada famoso fallecido durante el juego. */
-export function computePoints(bets: BetDoc[], start: Date | null): number {
-  return bets.filter((b) => betScores(b, start)).length;
+/** 1 punto por cada famoso fallecido durante la temporada. */
+export function computePoints(bets: BetDoc[], group: SeasonInfo): number {
+  return bets.filter((b) => betScores(b, group)).length;
 }

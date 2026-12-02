@@ -19,12 +19,6 @@ export interface ProfileDoc {
   photoURL?: string | null;
 }
 
-export interface UserStats {
-  totalPoints: number;
-  victories: number;
-  games: { active: number; finished: number };
-}
-
 export function isGlobalAdmin(user?: Pick<UserDoc, "role"> | null): boolean {
   return user?.role === "admin" || user?.role === "creator";
 }

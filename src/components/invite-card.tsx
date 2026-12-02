@@ -3,7 +3,6 @@ import { resolveUserId } from "@/lib/firestore/users";
 import { InviteDoc } from "@/models/Invite";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button } from "./ui/button";
 
 function timeAgo(date: Date) {
   const now = new Date();
@@ -60,49 +59,44 @@ export function InviteCard({ tokenId }: { tokenId: string }) {
     fetchDisplayName();
   }, [inviteData]);
 
-  const copyInviteLink = () => {
-    navigator.clipboard.writeText(
-      `${window.location.origin}/invite/${tokenId}`
-    );
+  const url =
+    typeof window !== "undefined" ? `${window.location.origin}/invite/${tokenId}` : "";
+
+  const copyInviteLink = async () => {
+    await navigator.clipboard.writeText(url);
     setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
-  if (!inviteData && !loading) {
-    return null;
-  }
+  if (!inviteData && !loading) return null;
 
   return (
-    <>
-      <div className="flex gap-2 items-center justify-between p-3 border border-border rounded-lg">
-        <div className="overflow-hidden">
-          <p className="font-medium text-xs text-nowrap overflow-x-hidden text-ellipsis">
-            {tokenId}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {inviteData
-              ? `Creado ${timeAgo(inviteData.createdAt)} por ${
-                  displayName ?? "..."
-                }`
-              : "Cargando..."}
-          </p>
-        </div>
-        <Button
+    <div className="w-full border-2 border-ink bg-card p-3">
+      <p className="break-all font-mono text-xs">{url}</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {inviteData
+          ? `Creado ${timeAgo(inviteData.createdAt).toLowerCase()} por ${displayName ?? "…"}`
+          : "Cargando…"}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
           onClick={copyInviteLink}
-          variant="outline"
-          className="bg-transparent"
+          className="inline-flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-semibold text-primary-foreground hover:opacity-90"
         >
-          {copied ? (
-            <Check className="w-4 h-4" />
-          ) : (
-            <Copy className="w-4 h-4" />
-          )}
-        </Button>
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          {copied ? "Copiado" : "Copiar enlace"}
+        </button>
+        <a
+          href={`https://wa.me/?text=${encodeURIComponent(
+            `Únete a mi necroporra: ${url}`
+          )}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex h-9 items-center rounded-sm border border-ink px-3 text-sm hover:bg-accent"
+        >
+          Compartir por WhatsApp
+        </a>
       </div>
-      {copied && (
-        <p className="text-sm text-green-600 dark:text-green-400 mt-1">
-          ¡Enlace copiado al portapapeles!
-        </p>
-      )}
-    </>
+    </div>
   );
 }

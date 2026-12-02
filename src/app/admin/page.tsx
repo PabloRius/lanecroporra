@@ -1,462 +1,641 @@
 "use client";
 
-import { AdminGroupsTable } from "@/components/admin/tables/groups-table";
-import { AdminUsersTable } from "@/components/admin/tables/users-table";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { closeGroupLists, getAllGroups } from "@/lib/firestore/groups";
-import { reviewAllRecords } from "@/lib/firestore/review-record";
+import { formatDate, timeAgo, toDate } from "@/lib/dates";
+import { getAllArchives, updateUserAdminFields } from "@/lib/firestore/admin";
+import {
+  closeGroupLists,
+  deleteGroup,
+  finalizeGroup,
+  getAllGroups,
+} from "@/lib/firestore/groups";
+import { reviewAllRecords, ReviewSummary } from "@/lib/firestore/review-record";
 import { getAllUsers } from "@/lib/firestore/users";
-import { GroupDoc } from "@/models/Group";
+import { betScores } from "@/lib/scoring";
+import { effectiveStatus, seasonOver, upcomingSeason } from "@/lib/season";
+import { cn } from "@/lib/utils";
+import { GroupDoc, SeasonArchive } from "@/models/Group";
 import { isGlobalAdmin, UserDoc } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
-import {
-  AlertTriangle,
-  CheckCircle,
-  Layers,
-  Lock,
-  Play,
-  RefreshCw,
-  Search,
-  Shield,
-  Users,
-  X,
-} from "lucide-react";
+import { Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-function AdminContent() {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [showDeceaseDialog, setShowDeceaseDialog] = useState(false);
-  const [showCloseAllDialog, setShowCloseAllDialog] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [selectedTab, setSelectedTab] = useState("groups");
+const ABANDON_DAYS = 30;
+type Tab = "groups" | "users" | "ranking" | "celebs";
 
-  const handleSetSelectedTab = (newTab: string) => {
-    setSearchTerm("");
-    setSelectedTab(newTab);
-  };
+export default function AdminPage() {
+  const { currentUser, userDoc, loading } = useAuth();
+  const isAdmin = isGlobalAdmin(userDoc);
 
-  const handleChangeSelectedTabAndSearch = (
-    newSearch: string,
-    newTab: string
-  ) => {
-    setSearchTerm(newSearch);
-    setSelectedTab(newTab);
-  };
-
-  const { currentUser, userDoc: user, loading } = useAuth();
-  // Antes era `role === "admin" || "creator"`, que siempre es verdadero
-  const isAdmin = isGlobalAdmin(user);
-
-  // All data
-  const [allUsers, setAllUsers] = useState<UserDoc[] | undefined | null>(
-    undefined
-  );
-  const [allGroups, setAllGroups] = useState<GroupDoc[] | undefined | null>(
-    undefined
-  );
+  const [users, setUsers] = useState<UserDoc[] | null>(null);
+  const [groups, setGroups] = useState<GroupDoc[] | null>(null);
+  const [archives, setArchives] = useState<Array<SeasonArchive & { groupId: string }>>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [lastReview, setLastReview] = useState<ReviewSummary | null>(null);
+  const [tab, setTab] = useState<Tab>("groups");
+  const [query, setQuery] = useState("");
 
   const fetchAll = useCallback(async () => {
     if (!currentUser || !isAdmin) return;
-    const [users, groups] = await Promise.all([
+    const [u, g, a] = await Promise.all([
       getAllUsers(),
       getAllGroups(currentUser.uid),
+      getAllArchives().catch(() => []),
     ]);
-    setAllUsers(users);
-    setAllGroups(groups);
+    setUsers(u ?? []);
+    setGroups(g ?? []);
+    setArchives(a);
   }, [currentUser, isAdmin]);
 
   useEffect(() => {
     fetchAll();
   }, [fetchAll]);
 
+  const names = useMemo(
+    () => Object.fromEntries((users ?? []).map((u) => [u.uid, u.displayName])),
+    [users]
+  );
+
+  // ---- Métricas derivadas ----
+  const stats = useMemo(() => {
+    if (!groups || !users) return null;
+    const now = Date.now();
+    const byStatus = { draft: 0, activo: 0, finalizado: 0 };
+    let lists = 0;
+    let members = 0;
+    const deaths = new Set<string>();
+    const picks = new Map<string, { name: string; count: number; dead: boolean }>();
+    const abandoned: GroupDoc[] = [];
+    const expiredDrafts: GroupDoc[] = [];
+    const overSeasons: GroupDoc[] = [];
+
+    for (const g of groups) {
+      const status = effectiveStatus(g);
+      byStatus[status] += 1;
+      const ms = Object.values(g.members ?? {});
+      members += ms.length;
+      lists += ms.filter((m) => m.betCount > 0).length;
+      const bets = ms.reduce((n, m) => n + m.list.bets.length, 0);
+      const old = now - g.createdAt.getTime() > ABANDON_DAYS * 86400000;
+      if (ms.length === 0 || (bets === 0 && old)) abandoned.push(g);
+      if (g.status === "draft" && status === "activo") expiredDrafts.push(g);
+      if (g.status !== "finalizado" && status !== "draft" && seasonOver(g)) overSeasons.push(g);
+
+      if (status === "finalizado") continue;
+      for (const m of ms) {
+        for (const b of m.list.bets) {
+          if (betScores(b, g)) deaths.add(b.wikidataId);
+          const row = picks.get(b.wikidataId) ?? { name: b.name, count: 0, dead: false };
+          row.count += 1;
+          row.dead ||= b.status === "deceased";
+          picks.set(b.wikidataId, row);
+        }
+      }
+    }
+
+    return {
+      season: upcomingSeason(),
+      byStatus,
+      lists,
+      members,
+      deaths: deaths.size,
+      newUsers: users.filter((u) => now - u.createdAt.getTime() < 30 * 86400000).length,
+      abandoned,
+      expiredDrafts,
+      overSeasons,
+      topPicks: [...picks.entries()]
+        .map(([id, r]) => ({ id, ...r }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 30),
+    };
+  }, [groups, users]);
+
+  // Ranking global: temporadas archivadas + temporadas en curso
+  const ranking = useMemo(() => {
+    const table = new Map<string, { uid: string; points: number; wins: number; seasons: number }>();
+    const add = (uid: string, points: number, won: boolean) => {
+      const r = table.get(uid) ?? { uid, points: 0, wins: 0, seasons: 0 };
+      r.points += points;
+      r.wins += won ? 1 : 0;
+      r.seasons += 1;
+      table.set(uid, r);
+    };
+    const archived = new Set(archives.map((a) => `${a.groupId}:${a.season}`));
+    archives.forEach((a) =>
+      a.standings.forEach((s) => add(s.uid, s.points, a.winnerIds.includes(s.uid)))
+    );
+    (groups ?? []).forEach((g) => {
+      if (archived.has(`${g.id}:${g.season}`) || effectiveStatus(g) === "draft") return;
+      Object.entries(g.members ?? {}).forEach(
+        ([uid, m]) => m.betCount > 0 && add(uid, m.points, false)
+      );
+    });
+    return [...table.values()]
+      .sort((a, b) => b.points - a.points || b.wins - a.wins)
+      .slice(0, 50);
+  }, [archives, groups]);
+
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
-        <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">
-          Verificando credenciales...
-        </p>
+      <div className="flex flex-1 items-center justify-center">
+        <Loader2 className="animate-spin" />
       </div>
     );
   }
-
-  if (!isAdmin || !user) {
+  if (!isAdmin || !currentUser) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-background p-4">
-        <Card className="max-w-md w-full border-red-200 dark:border-red-900">
-          <CardHeader>
-            <div className="flex justify-center mb-4">
-              <div className="p-3 rounded-full bg-red-100 dark:bg-red-950">
-                <Shield className="h-8 w-8 text-red-600 dark:text-red-400" />
-              </div>
-            </div>
-            <CardTitle className="text-center text-2xl">
-              Acceso Denegado
-            </CardTitle>
-            <CardDescription className="text-center">
-              No tienes los permisos necesarios para acceder al Panel de
-              Administración.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="text-center text-sm text-muted-foreground">
-            Esta sección es exclusiva para administradores de la Necroporra. Si
-            crees que esto es un error, contacta con soporte.
-          </CardContent>
-          <CardFooter className="flex justify-center">
-            <Link href="/dashboard" className="w-full">
-              <Button variant="outline" className="w-full gap-2">
-                <Layers className="h-4 w-4" />
-                Volver al Dashboard
-              </Button>
-            </Link>
-          </CardFooter>
-        </Card>
-      </div>
+      <main className="paper flex flex-1 items-center justify-center p-6 text-center">
+        <div>
+          <p className="kicker">Acceso restringido</p>
+          <h1 className="mt-2 text-4xl font-black">Solo para la redacción</h1>
+          <Link href="/dashboard" className="mt-4 inline-block underline underline-offset-4">
+            Volver a mis grupos
+          </Link>
+        </div>
+      </main>
     );
   }
 
-  const handleRunDeceaseCheck = async () => {
-    setIsProcessing(true);
+  const run = async (key: string, fn: () => Promise<string>) => {
+    setBusy(key);
     try {
-      const summary = await reviewAllRecords();
-      toast.success(
-        `Revisados ${summary.checked} famosos: ${summary.deaths.length} fallecidos, ` +
-          `${summary.updatedLists} listas actualizadas` +
-          (summary.errors ? `, ${summary.errors} errores` : "")
-      );
+      toast.success(await fn());
       await fetchAll();
     } catch (err) {
       console.error(err);
-      toast.error("Error al revisar fallecimientos");
+      toast.error(err instanceof Error ? err.message : "Algo ha fallado");
     } finally {
-      setIsProcessing(false);
-      setShowDeceaseDialog(false);
+      setBusy(null);
     }
   };
 
-  // Cierra los grupos en draft cuya fecha límite ya ha pasado
-  const expiredDrafts = (allGroups ?? []).filter(
-    (g) => g.status === "draft" && g.deadline.getTime() < Date.now()
-  );
-
-  const handleCloseAllLists = async () => {
-    setIsProcessing(true);
-    let closed = 0;
-    for (const group of expiredDrafts) {
-      try {
-        await closeGroupLists(group.id);
-        closed += 1;
-      } catch (err) {
-        console.error("No se pudo cerrar", group.id, err);
-      }
-    }
-    toast.success(`${closed} de ${expiredDrafts.length} grupos cerrados`);
-    await fetchAll();
-    setIsProcessing(false);
-    setShowCloseAllDialog(false);
+  const removeGroups = (list: GroupDoc[]) => {
+    if (!confirm(`¿Borrar ${list.length} ${list.length === 1 ? "grupo" : "grupos"}? No se puede deshacer.`))
+      return;
+    run("delete", async () => {
+      for (const g of list) await deleteGroup(g.id, currentUser.uid, { asGlobalAdmin: true });
+      return `${list.length} ${list.length === 1 ? "grupo borrado" : "grupos borrados"}`;
+    });
   };
+
+  const q = query.trim().toLowerCase();
 
   return (
-    <div className="min-h-screen bg-slate-50/50 dark:bg-background">
-      {/* Sticky Header Responsive */}
-      <header className="border-b bg-card/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="w-[90vw] mx-auto px-4 py-3 sm:py-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 sm:gap-3 overflow-hidden">
-              <Shield className="h-5 w-5 sm:h-6 sm:w-6 text-red-500 shrink-0" />
-              <div className="truncate">
-                <h1 className="text-lg sm:text-xl font-bold truncate">
-                  Admin Panel
-                </h1>
-                <p className="hidden xs:block text-[10px] sm:text-xs text-muted-foreground">
-                  Necroporra {new Date().getFullYear()}
-                </p>
-              </div>
-            </div>
-            <Link href="/dashboard">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs sm:text-sm h-8 sm:h-10"
-              >
-                Salir
-              </Button>
-            </Link>
+    <main className="paper flex-1">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:py-10">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-ink pb-4">
+          <div>
+            <p className="kicker">Redacción · temporada {stats?.season ?? "…"}</p>
+            <h1 className="text-4xl font-black sm:text-5xl">Panel de control</h1>
           </div>
-        </div>
-      </header>
-
-      <main className="w-[90vw] mx-auto px-4 py-6 space-y-6 ">
-        {/* Actions Grid - 1 col on mobile, 2 on tablet+ */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Card className="border-red-100 dark:border-red-900/50 hover:shadow-md transition-shadow gap-0">
-            <CardHeader className="p-4 sm:p-6 pb-2">
-              <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-                <RefreshCw className="h-4 w-4 text-red-500" />
-                Ejecutar algoritmo de detección
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 sm:p-6 pt-0">
-              <p className="text-xs text-muted-foreground mb-4">
-                Revisa todas las listas y detecta fallecimientos de los famosos
-              </p>
-              <Button
-                onClick={() => setShowDeceaseDialog(true)}
-                variant="outline"
-                className="w-full text-xs sm:text-sm hover:bg-red-50 dark:hover:bg-red-950/20"
-              >
-                Ejecutar Algoritmo
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card className="border-amber-100 dark:border-amber-900/50 hover:shadow-md transition-shadow gap-0">
-            <CardHeader className="p-4 sm:p-6 pb-2">
-              <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-                <Lock className="h-4 w-4 text-amber-500" />
-                Cerrar todas las listas
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 sm:p-6 pt-0">
-              <p className="text-xs text-muted-foreground mb-4">
-                Cierra los grupos en &apos;draft&apos; cuya fecha límite ya ha
-                pasado ({expiredDrafts.length}).
-              </p>
-              <Button
-                onClick={() => setShowCloseAllDialog(true)}
-                variant="outline"
-                className="w-full text-xs sm:text-sm hover:bg-amber-50 dark:hover:bg-amber-950/20"
-              >
-                Cerrar Todas
-              </Button>
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* Data Management Section */}
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h2 className="text-lg font-bold tracking-tight px-1 capitalize">
-                {selectedTab === "groups" ? "Grupos" : "Usuarios"}
-              </h2>
-              <div className="relative w-full sm:w-72 lg:w-96">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-
-                <Input
-                  placeholder={`Buscar ${selectedTab}...`}
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  // Añadimos pr-9 para que el texto no se solape con el botón de borrar
-                  className="pl-9 pr-9 h-9 sm:h-10 text-sm bg-card"
-                />
-
-                {searchTerm && (
-                  <button
-                    onClick={() => setSearchTerm("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                    type="button"
-                    aria-label="Limpiar búsqueda"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <Badge
-              variant="outline"
-              className="w-fit self-start sm:self-auto bg-card px-3 py-1"
-            >
-              {selectedTab === "groups" ? allGroups?.length : allUsers?.length}{" "}
-              Total
-            </Badge>
-          </div>
-
-          <Tabs
-            value={selectedTab}
-            onValueChange={handleSetSelectedTab}
-            className="w-full"
+          <button
+            onClick={() => fetchAll()}
+            className="inline-flex h-9 items-center gap-2 rounded-sm border border-ink px-3 text-sm hover:bg-accent"
           >
-            <TabsList className="grid w-full grid-cols-2 h-11 p-1 bg-muted/50">
-              <TabsTrigger value="groups" className="text-xs sm:text-sm gap-2">
-                <Layers className="h-3.5 w-3.5" /> Grupos
-              </TabsTrigger>
-              <TabsTrigger value="users" className="text-xs sm:text-sm gap-2">
-                <Users className="h-3.5 w-3.5" /> Usuarios
-              </TabsTrigger>
-            </TabsList>
+            <RefreshCw className="h-4 w-4" /> Recargar
+          </button>
+        </div>
 
-            <TabsContent value="groups" className="mt-4 outline-none">
-              <AdminGroupsTable searchTerm={searchTerm} allGroups={allGroups} />
-            </TabsContent>
+        {!stats || !users || !groups ? (
+          <div className="flex justify-center py-20">
+            <Loader2 className="animate-spin" />
+          </div>
+        ) : (
+          <>
+            {/* KPIs */}
+            <dl className="grid grid-cols-2 border-b-2 border-ink md:grid-cols-3 lg:grid-cols-6">
+              <Kpi label="Usuarios" value={users.length} sub={`+${stats.newUsers} en 30 días`} />
+              <Kpi label="Grupos" value={groups.length} sub={`${stats.members} membresías`} />
+              <Kpi label="Listas abiertas" value={stats.byStatus.draft} sub="grupos apuntándose" />
+              <Kpi label="En juego" value={stats.byStatus.activo} sub={`${stats.lists} listas enviadas`} />
+              <Kpi
+                label="Finalizados"
+                value={stats.byStatus.finalizado}
+                sub={`${archives.length} temporadas archivadas`}
+              />
+              <Kpi label="Fallecidos" value={stats.deaths} sub="que puntúan ahora" accent />
+            </dl>
 
-            <TabsContent value="users" className="mt-4 outline-none">
-              <AdminUsersTable
-                searchTerm={searchTerm}
-                allUsers={allUsers}
-                handleChangeSelectedTabAndSearch={
-                  handleChangeSelectedTabAndSearch
+            {/* Mantenimiento */}
+            <section className="grid gap-4 py-8 md:grid-cols-2 xl:grid-cols-4">
+              <Action
+                title="Revisar fallecimientos"
+                text="Consulta Wikidata para todos los famosos vivos y reparte los puntos."
+                cta="Revisar ahora"
+                busy={busy === "review"}
+                onClick={() =>
+                  run("review", async () => {
+                    const s = await reviewAllRecords();
+                    setLastReview(s);
+                    return `${s.checked} revisados · ${s.deaths.length} fallecidos · ${s.updatedLists} listas actualizadas`;
+                  })
+                }
+                footer={
+                  lastReview &&
+                  `Última: ${lastReview.deaths.length} muertes, ${lastReview.updatedLists} listas${
+                    lastReview.errors ? `, ${lastReview.errors} errores` : ""
+                  }`
                 }
               />
-            </TabsContent>
-          </Tabs>
-        </section>
-      </main>
+              <Action
+                title="Cerrar listas vencidas"
+                text="Deja constancia del cierre en los grupos cuyo plazo ya pasó (a efectos de juego ya están cerrados)."
+                cta={`Cerrar ${stats.expiredDrafts.length}`}
+                disabled={!stats.expiredDrafts.length}
+                busy={busy === "close"}
+                onClick={() =>
+                  run("close", async () => {
+                    for (const g of stats.expiredDrafts) await closeGroupLists(g.id);
+                    return `${stats.expiredDrafts.length} grupos cerrados`;
+                  })
+                }
+              />
+              <Action
+                title="Archivar temporadas"
+                text="Finaliza los grupos cuya temporada terminó el 31 de diciembre y guarda su clasificación."
+                cta={`Archivar ${stats.overSeasons.length}`}
+                disabled={!stats.overSeasons.length}
+                busy={busy === "finalize"}
+                onClick={() =>
+                  run("finalize", async () => {
+                    for (const g of stats.overSeasons) await finalizeGroup(g.id);
+                    return `${stats.overSeasons.length} temporadas archivadas`;
+                  })
+                }
+              />
+              <Action
+                title="Grupos abandonados"
+                text={`Sin miembros, o sin ninguna apuesta y creados hace más de ${ABANDON_DAYS} días.`}
+                cta={`Borrar ${stats.abandoned.length}`}
+                disabled={!stats.abandoned.length}
+                busy={busy === "delete"}
+                onClick={() => removeGroups(stats.abandoned)}
+                danger
+              />
+            </section>
 
-      {/* Decease Check Dialog */}
-      <Dialog open={showDeceaseDialog} onOpenChange={setShowDeceaseDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <RefreshCw className="h-5 w-5 text-red-500" />
-              Ejecutar Algoritmo de Detección
-            </DialogTitle>
-            <DialogDescription>
-              Esta acción revisará todas las listas activas y detectará
-              fallecimientos de famosos en el sistema. El proceso puede tardar
-              varios minutos.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">
-            <div className="space-y-3 text-sm">
-              <div className="flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <span>Revisar bases de datos de noticias</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <span>Validar fechas de fallecimiento</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <span>Actualizar puntuaciones de usuarios</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <span>Enviar notificaciones</span>
-              </div>
-            </div>
-          </div>
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setShowDeceaseDialog(false)}
-              disabled={isProcessing}
-              className="w-full sm:w-auto"
-            >
-              Cancelar
-            </Button>
-            <Button
-              onClick={handleRunDeceaseCheck}
-              disabled={isProcessing}
-              className="w-full sm:w-auto"
-            >
-              {isProcessing ? (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  Procesando...
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 mr-2" />
-                  Ejecutar Ahora
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Close All Lists Dialog */}
-      <Dialog open={showCloseAllDialog} onOpenChange={setShowCloseAllDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Lock className="h-5 w-5 text-amber-500" />
-              Cerrar Todas las Listas
-            </DialogTitle>
-            <DialogDescription>
-              Se cerrarán las listas de {expiredDrafts.length} grupos cuya
-              fecha límite ya ha pasado. Sus miembros no podrán modificar sus
-              listas después de esto.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">
-            <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
-                <div className="text-sm text-amber-800 dark:text-amber-200">
-                  <p className="font-semibold mb-1">
-                    Esta acción no se puede deshacer
-                  </p>
-                  <p>
-                    {
-                      'Los grupos pasarán de "draft" a "activo" y empezarán a puntuar.'
-                    }
-                  </p>
+            {/* Pestañas */}
+            <div className="flex flex-col gap-3 border-b-2 border-ink sm:flex-row sm:items-end sm:justify-between">
+              <nav className="-mb-[2px] flex overflow-x-auto">
+                {(
+                  [
+                    ["groups", `Grupos (${groups.length})`],
+                    ["users", `Usuarios (${users.length})`],
+                    ["ranking", "Ranking global"],
+                    ["celebs", "Famosos"],
+                  ] as Array<[Tab, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    onClick={() => setTab(id)}
+                    className={cn(
+                      "shrink-0 border-b-[3px] px-3 py-2.5 text-sm font-medium",
+                      tab === id
+                        ? "border-blood"
+                        : "border-transparent text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              {(tab === "groups" || tab === "users") && (
+                <div className="relative mb-2 sm:w-64">
+                  <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Buscar…"
+                    className="h-9 rounded-sm border-ink bg-card pl-8"
+                  />
                 </div>
-              </div>
-            </div>
-          </div>
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setShowCloseAllDialog(false)}
-              disabled={isProcessing}
-              className="w-full sm:w-auto"
-            >
-              Cancelar
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleCloseAllLists}
-              disabled={isProcessing || expiredDrafts.length === 0}
-              className="w-full sm:w-auto"
-            >
-              {isProcessing ? (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  Cerrando...
-                </>
-              ) : (
-                <>
-                  <Lock className="h-4 w-4 mr-2" />
-                  Cerrar Todas
-                </>
               )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </div>
+
+            <div className="py-6">
+              {tab === "groups" && (
+                <GroupsTable
+                  groups={groups.filter(
+                    (g) =>
+                      !q ||
+                      g.name.toLowerCase().includes(q) ||
+                      (names[g.creatorId] ?? "").toLowerCase().includes(q)
+                  )}
+                  names={names}
+                  abandoned={new Set(stats.abandoned.map((g) => g.id))}
+                  onDelete={(g) => removeGroups([g])}
+                />
+              )}
+              {tab === "users" && (
+                <UsersTable
+                  users={users.filter(
+                    (u) =>
+                      !q ||
+                      u.displayName.toLowerCase().includes(q) ||
+                      u.email.toLowerCase().includes(q)
+                  )}
+                  me={currentUser.uid}
+                  onChange={(uid, data) =>
+                    run("user", async () => {
+                      await updateUserAdminFields(uid, data);
+                      return "Usuario actualizado";
+                    })
+                  }
+                />
+              )}
+              {tab === "ranking" &&
+                (ranking.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Todavía no hay puntos.</p>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="kicker border-b-2 border-ink text-left">
+                        <th className="py-2">#</th>
+                        <th className="py-2">Jugador</th>
+                        <th className="py-2 text-right">Temporadas</th>
+                        <th className="py-2 text-right">Títulos</th>
+                        <th className="py-2 text-right">Puntos</th>
+                      </tr>
+                    </thead>
+                    <tbody className="num">
+                      {ranking.map((r, i) => (
+                        <tr key={r.uid} className="border-b border-border">
+                          <td className="py-2 text-muted-foreground">{i + 1}</td>
+                          <td className="py-2 font-sans">{names[r.uid] ?? r.uid.slice(0, 8)}</td>
+                          <td className="py-2 text-right">{r.seasons}</td>
+                          <td className="py-2 text-right">{r.wins || "—"}</td>
+                          <td className="py-2 text-right font-serif text-lg font-black">
+                            {r.points}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ))}
+              {tab === "celebs" && (
+                <div>
+                  <p className="mb-4 text-sm text-muted-foreground">
+                    Los más elegidos en las temporadas en curso († = ya ha fallecido).
+                  </p>
+                  <ol className="grid gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
+                    {stats.topPicks.map((p, i) => (
+                      <li key={p.id} className="flex items-baseline gap-3 border-b border-border py-2">
+                        <span className="num w-6 text-right text-xs text-muted-foreground">
+                          {i + 1}
+                        </span>
+                        <a
+                          href={`https://www.wikidata.org/wiki/${p.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={cn("flex-1 truncate hover:underline", p.dead && "text-blood")}
+                        >
+                          {p.dead && "† "}
+                          {p.name}
+                        </a>
+                        <span className="num font-serif font-black">{p.count}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function Kpi({
+  label,
+  value,
+  sub,
+  accent,
+}: {
+  label: string;
+  value: number;
+  sub: string;
+  accent?: boolean;
+}) {
+  return (
+    <div className="border-b border-r border-ink px-3 py-4 lg:border-b-0 lg:last:border-r-0">
+      <dt className="kicker truncate">{label}</dt>
+      <dd className={cn("num font-serif text-3xl font-black sm:text-4xl", accent && "text-blood")}>
+        {value}
+      </dd>
+      <dd className="truncate text-xs text-muted-foreground">{sub}</dd>
     </div>
   );
 }
 
-export default function AdminPage() {
+function Action({
+  title,
+  text,
+  cta,
+  onClick,
+  busy,
+  disabled,
+  danger,
+  footer,
+}: {
+  title: string;
+  text: string;
+  cta: string;
+  onClick: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+  danger?: boolean;
+  footer?: string | null | false;
+}) {
   return (
-    <Suspense fallback={null}>
-      <AdminContent />
-    </Suspense>
+    <div className={cn("flex flex-col border-2 bg-card p-4", danger ? "border-blood" : "border-ink")}>
+      <h3 className="text-lg font-black">{title}</h3>
+      <p className="mt-1 flex-1 text-sm text-muted-foreground">{text}</p>
+      <button
+        onClick={onClick}
+        disabled={disabled || busy}
+        className={cn(
+          "mt-4 inline-flex h-9 items-center justify-center gap-2 rounded-sm px-3 text-sm font-semibold disabled:opacity-40",
+          danger ? "bg-blood text-white" : "bg-primary text-primary-foreground"
+        )}
+      >
+        {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+        {cta}
+      </button>
+      {footer && <p className="kicker mt-2">{footer}</p>}
+    </div>
+  );
+}
+
+const STATUS_LABEL = {
+  draft: "Listas abiertas",
+  activo: "En juego",
+  finalizado: "Finalizado",
+} as const;
+
+function GroupsTable({
+  groups,
+  names,
+  abandoned,
+  onDelete,
+}: {
+  groups: GroupDoc[];
+  names: Record<string, string>;
+  abandoned: Set<string>;
+  onDelete: (g: GroupDoc) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const sorted = [...groups].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[44rem] text-sm">
+        <thead>
+          <tr className="kicker border-b-2 border-ink text-left">
+            <th className="py-2">Grupo</th>
+            <th className="py-2">Creador</th>
+            <th className="py-2">Temp.</th>
+            <th className="py-2">Estado</th>
+            <th className="py-2 text-right">Listas</th>
+            <th className="py-2 text-right">Actividad</th>
+            <th className="py-2" />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((g) => {
+            const ms = Object.entries(g.members ?? {});
+            const lastLog = g.activityLog[g.activityLog.length - 1];
+            const last = lastLog ? toDate(lastLog.timestamp) : null;
+            return (
+              <Fragment key={g.id}>
+                <tr
+                  onClick={() => setOpen(open === g.id ? null : g.id)}
+                  className="cursor-pointer border-b border-border hover:bg-accent/60"
+                >
+                  <td className="py-2 pr-2">
+                    <span className="font-medium">{g.name}</span>
+                    {abandoned.has(g.id) && (
+                      <span className="kicker ml-2 !text-blood">abandonado</span>
+                    )}
+                    <span className="block text-xs text-muted-foreground">
+                      creado {formatDate(g.createdAt)}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-2">{names[g.creatorId] ?? "—"}</td>
+                  <td className="num py-2">{g.season}</td>
+                  <td className="py-2">{STATUS_LABEL[effectiveStatus(g)]}</td>
+                  <td className="num py-2 text-right">
+                    {ms.filter(([, m]) => m.betCount > 0).length}/{ms.length}
+                  </td>
+                  <td className="py-2 text-right text-xs text-muted-foreground">
+                    {last ? timeAgo(last) : "—"}
+                  </td>
+                  <td className="py-2 text-right">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(g);
+                      }}
+                      className="grid h-8 w-8 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-blood"
+                      aria-label={`Borrar ${g.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+                {open === g.id && (
+                  <tr className="border-b border-ink bg-card">
+                    <td colSpan={7} className="px-3 py-3">
+                      <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+                        {ms
+                          .sort(([, a], [, b]) => b.points - a.points)
+                          .map(([uid, m]) => (
+                            <li key={uid} className="flex justify-between gap-2 text-sm">
+                              <span className="truncate">
+                                {names[uid] ?? uid.slice(0, 8)}
+                                {m.role === "admin" && <span className="kicker ml-1">admin</span>}
+                              </span>
+                              <span className="num shrink-0 text-muted-foreground">
+                                {m.betCount} apuestas · {m.points} pts
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                      <p className="kicker mt-2">
+                        ID {g.id} · máx. {g.settings?.maxBets} por lista · cierre{" "}
+                        {formatDate(g.deadline)}
+                      </p>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function UsersTable({
+  users,
+  me,
+  onChange,
+}: {
+  users: UserDoc[];
+  me: string;
+  onChange: (uid: string, data: Partial<Pick<UserDoc, "role" | "tier">>) => void;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[40rem] text-sm">
+        <thead>
+          <tr className="kicker border-b-2 border-ink text-left">
+            <th className="py-2">Usuario</th>
+            <th className="py-2 text-right">Grupos</th>
+            <th className="py-2 pl-4">Alta</th>
+            <th className="py-2">Plan</th>
+            <th className="py-2">Rol</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <tr key={u.uid} className="border-b border-border">
+              <td className="py-2 pr-2">
+                <span className="font-medium">{u.displayName}</span>
+                <span className="block text-xs text-muted-foreground">{u.email}</span>
+              </td>
+              <td className="num py-2 text-right">{u.groups.length}</td>
+              <td className="py-2 pl-4 text-xs text-muted-foreground">{formatDate(u.createdAt)}</td>
+              <td className="py-2">
+                <select
+                  value={u.tier ?? "free"}
+                  onChange={(e) => onChange(u.uid, { tier: e.target.value as UserDoc["tier"] })}
+                  className="rounded-sm border border-ink bg-card px-2 py-1 text-sm"
+                  aria-label={`Plan de ${u.displayName}`}
+                >
+                  <option value="free">free</option>
+                  <option value="pro">pro</option>
+                </select>
+              </td>
+              <td className="py-2">
+                <select
+                  value={u.role ?? "user"}
+                  disabled={u.uid === me}
+                  onChange={(e) => onChange(u.uid, { role: e.target.value as UserDoc["role"] })}
+                  className="rounded-sm border border-ink bg-card px-2 py-1 text-sm disabled:opacity-50"
+                  aria-label={`Rol de ${u.displayName}`}
+                >
+                  <option value="user">user</option>
+                  <option value="admin">admin</option>
+                  <option value="creator">creator</option>
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

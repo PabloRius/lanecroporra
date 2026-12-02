@@ -21,7 +21,10 @@ import { after, before, beforeEach, describe, test } from "node:test";
 
 let env;
 const now = Timestamp.now();
-const future = Timestamp.fromDate(new Date(Date.now() + 86400000 * 30));
+// Temporada siguiente: plazo el 15 de enero (siempre en el futuro y antes del tope)
+const SEASON = new Date().getFullYear() + 1;
+const future = Timestamp.fromDate(new Date(`${SEASON}-01-15T12:00:00Z`));
+const past = Timestamp.fromDate(new Date(Date.now() - 86400000));
 const bet = (id) => ({ type: "person", name: id, wikidataId: id, status: "alive" });
 
 before(async () => {
@@ -51,7 +54,7 @@ beforeEach(async () => {
 
     const group = (id, creator, status, inviteLink) =>
       setDoc(doc(db, "groups", id), {
-        id, name: id, description: "", status, deadline: future,
+        id, name: id, description: "", status, deadline: future, season: SEASON,
         creatorId: creator, createdAt: now, settings: { maxBets: 3 },
         activityLog: [], inviteLink,
       });
@@ -234,7 +237,7 @@ describe("grupos", () => {
     const db = as(uid);
     const b = writeBatch(db);
     b.set(doc(db, "groups", id), {
-      id, name: "G", description: "", status: "draft", deadline: future,
+      id, name: "G", description: "", status: "draft", deadline: future, season: SEASON,
       creatorId: uid, createdAt: now, settings: { maxBets: 10 }, activityLog: [],
     });
     b.set(doc(db, "groups", id, "members", uid), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
@@ -388,5 +391,83 @@ describe("flujos de la app", () => {
     // getGroupSummary lee el miembro propio; si no existe, devuelve null
     await assertSucceeds(getDoc(doc(as("carol"), "groups/g1/members/carol")));
     await assertFails(getDoc(doc(as("carol"), "groups/g1/members/bob")));
+  });
+});
+
+describe("plazos y temporadas", () => {
+  const expire = () =>
+    env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "groups/g1"), { deadline: past })
+    );
+
+  test("al vencer el plazo nadie edita listas ni se une, y las listas se ven", async () => {
+    await expire();
+    await assertFails(setDoc(doc(as("bob"), "groups/g1/lists/bob"), { bets: [bet("Q2")] }));
+    await assertFails(updateDoc(doc(as("bob"), "groups/g1/members/bob"), { betCount: 0 }));
+    await assertSucceeds(getDoc(doc(as("bob"), "groups/g1/lists/alice")));
+    const db = as("carol");
+    const b = writeBatch(db);
+    b.set(doc(db, "groups/g1/members/carol"), { role: "member", joinedAt: now, points: 0, betCount: 0, inviteId: "inv1" });
+    b.update(doc(db, "groups/g1"), { activityLog: arrayUnion({ message: "x", timestamp: now }) });
+    await assertFails(b.commit());
+  });
+
+  test("la fecha límite no puede pasar del 1 de febrero", async () => {
+    const late = Timestamp.fromDate(new Date(`${SEASON}-02-10T12:00:00Z`));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { deadline: late }));
+    const ok = Timestamp.fromDate(new Date(`${SEASON}-02-01T20:00:00Z`));
+    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { deadline: ok }));
+  });
+
+  test("no se puede crear un grupo con plazo vencido o más allá del tope", async () => {
+    const db = as("carol");
+    const mk = (deadline) => {
+      const b = writeBatch(db);
+      b.set(doc(db, "groups/cx"), {
+        id: "cx", name: "G", description: "", status: "draft", deadline, season: SEASON,
+        creatorId: "carol", createdAt: now, settings: { maxBets: 10 }, activityLog: [],
+      });
+      b.set(doc(db, "groups/cx/members/carol"), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+      b.update(doc(db, "users/carol"), { createdGroupsCount: 1 });
+      return b.commit();
+    };
+    await assertFails(mk(past));
+    await assertFails(mk(Timestamp.fromDate(new Date(`${SEASON}-03-01T12:00:00Z`))));
+    await assertSucceeds(mk(future));
+  });
+
+  test("finalizar, archivar y empezar la temporada siguiente", async () => {
+    const db = as("dave");
+    await assertSucceeds(setDoc(doc(db, "groups/g2/seasons/" + SEASON), {
+      season: SEASON, standings: [{ uid: "bob", points: 1 }], winnerIds: ["bob"],
+    }));
+    await assertSucceeds(updateDoc(doc(db, "groups/g2"), { status: "finalizado", finishedAt: now, winnerIds: ["bob"] }));
+    await assertSucceeds(getDoc(doc(as("bob"), "groups/g2/seasons/" + SEASON)));
+    await assertFails(getDoc(doc(as("carol"), "groups/g2/seasons/" + SEASON)));
+    await assertFails(setDoc(doc(as("bob"), "groups/g2/seasons/" + SEASON), { season: 1 }));
+
+    const next = SEASON + 1;
+    const b = writeBatch(db);
+    b.delete(doc(db, "groups/g2/lists/bob"));
+    b.delete(doc(db, "groups/g2/lists/dave"));
+    b.update(doc(db, "groups/g2/members/bob"), { points: 0, betCount: 0 });
+    b.update(doc(db, "groups/g2"), {
+      season: next, status: "draft", closedAt: null, finishedAt: null, winnerIds: [],
+      deadline: Timestamp.fromDate(new Date(`${next}-02-01T22:00:00Z`)),
+    });
+    await assertSucceeds(b.commit());
+  });
+
+  test("no se puede volver a draft sin cambiar de temporada", async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "groups/g2"), { status: "finalizado" })
+    );
+    await assertFails(updateDoc(doc(as("dave"), "groups/g2"), { status: "draft" }));
+  });
+
+  test("estadísticas globales solo para admins", async () => {
+    const { collectionGroup, getDocs: gd } = await import("firebase/firestore");
+    await assertSucceeds(gd(collectionGroup(as("root"), "seasons")));
+    await assertFails(gd(collectionGroup(as("bob"), "seasons")));
   });
 });

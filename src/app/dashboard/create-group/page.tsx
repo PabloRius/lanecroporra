@@ -1,21 +1,14 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { deadlineFromInput, formatDate, toDateInputValue } from "@/lib/dates";
 import { createGroup } from "@/lib/firestore/groups";
+import { seasonDeadlineCap, upcomingSeason } from "@/lib/season";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
-import { ArrowLeft, ArrowRight, Settings, Users } from "lucide-react";
-import { endOfLocalDay } from "@/lib/dates";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -23,288 +16,146 @@ import { toast } from "sonner";
 export default function CreateGroup() {
   const router = useRouter();
   const { currentUser } = useAuth();
-  const [currentStep, setCurrentStep] = useState(1);
-  const [groupData, setGroupData] = useState({
-    name: "",
-    description: "",
-    maxBets: 10,
-    deadline: `${new Date().getFullYear()}-12-31`,
-  });
   const { reloadGroups } = useSidebar();
+
+  const season = upcomingSeason();
+  const cap = seasonDeadlineCap(season);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [maxBets, setMaxBets] = useState(10);
+  const [deadline, setDeadline] = useState(toDateInputValue(cap));
   const [creating, setCreating] = useState(false);
 
-  const handleNext = async () => {
+  const deadlineDate = deadline ? deadlineFromInput(deadline, cap) : null;
+  const deadlineError = !deadlineDate
+    ? "Elige una fecha"
+    : deadlineDate.getTime() <= Date.now()
+    ? "Tiene que ser una fecha futura"
+    : deadlineDate.getTime() > cap.getTime()
+    ? `No puede pasar del 1 de febrero de ${season}`
+    : null;
+  const valid =
+    name.trim().length > 0 && maxBets >= 1 && maxBets <= 100 && !deadlineError;
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !valid || creating || !deadlineDate) return;
+    setCreating(true);
     try {
-      if (currentStep < 2) {
-        setCurrentStep(currentStep + 1);
-      } else {
-        if (!currentUser || creating) return;
-        setCreating(true);
-        const { groupId } = await createGroup({
-          name: groupData.name,
-          description: groupData.description,
-          creatorId: currentUser.uid,
-          deadline: endOfLocalDay(groupData.deadline),
-          settings: { maxBets: groupData.maxBets },
-        });
-        await reloadGroups();
-        router.push(`/dashboard/${groupId}`);
-      }
+      const { groupId } = await createGroup({
+        name,
+        description,
+        creatorId: currentUser.uid,
+        deadline: deadlineDate,
+        settings: { maxBets },
+      });
+      await reloadGroups();
+      router.push(`/dashboard/${groupId}`);
     } catch (error) {
       console.error(error);
-      toast.error(
-        error instanceof Error ? error.message : "No se pudo crear el grupo"
-      );
+      toast.error(error instanceof Error ? error.message : "No se pudo crear el grupo");
       setCreating(false);
     }
   };
 
-  const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-    } else {
-      router.push("/dashboard");
-    }
-  };
-
-  const isStep1Valid =
-    groupData.name.trim() !== "" && groupData.description.trim() !== "";
-  const isStep2Valid =
-    groupData.maxBets > 0 &&
-    groupData.maxBets <= 100 &&
-    groupData.deadline !== "" &&
-    endOfLocalDay(groupData.deadline).getTime() > Date.now();
-
   return (
-    <div className="min-h-screen flex flex-1 bg-background p-4 sm:p-6 lg:p-8">
-      <div className="max-w-2xl w-full mx-auto">
-        {/* Header */}
-        <div className="mb-6">
-          <Button
-            variant="ghost"
-            onClick={handleBack}
-            className="mb-4 w-full sm:w-auto justify-start"
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            {currentStep === 1 ? "Volver al Dashboard" : "Paso Anterior"}
-          </Button>
+    <div className="paper min-h-full px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-2xl">
+        <Link
+          href="/dashboard"
+          className="kicker inline-flex items-center gap-1 hover:text-foreground"
+        >
+          <ArrowLeft className="h-3 w-3" /> Mis grupos
+        </Link>
+        <h1 className="mt-3 text-4xl font-black sm:text-5xl">Nuevo grupo</h1>
+        <p className="mt-2 text-muted-foreground">
+          Para la temporada <strong className="text-foreground">{season}</strong>. El
+          grupo se reutiliza cada año con los mismos miembros.
+        </p>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-4">
-            <div className="flex items-center gap-2">
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                  currentStep >= 1
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
-                1
-              </div>
-              <span
-                className={`text-sm ${
-                  currentStep >= 1 ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                Información Básica
-              </span>
-            </div>
-
-            <div
-              className={`h-px flex-1 ${
-                currentStep >= 2 ? "bg-primary" : "bg-muted"
-              } hidden sm:block`}
+        <form onSubmit={handleCreate} className="mt-8 space-y-6 border-t-2 border-ink pt-6">
+          <Field label="Nombre" hint="Lo verán todos los miembros y aparece en el enlace de invitación.">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={80}
+              placeholder="La porra del pueblo"
+              className="h-11 rounded-sm border-2 border-ink bg-card text-base"
+              required
             />
-            <div
-              className={`w-px h-4 ${
-                currentStep >= 2 ? "bg-primary" : "bg-muted"
-              } sm:hidden mx-4`}
-            />
+          </Field>
 
-            <div className="flex items-center gap-2">
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                  currentStep >= 2
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
-                2
-              </div>
-              <span
-                className={`text-sm ${
-                  currentStep >= 2 ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                Configuración
-              </span>
-            </div>
+          <Field label="Descripción" hint="Opcional. Normas de la casa, premio, castigo para el último…">
+            <Textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={500}
+              rows={3}
+              className="resize-none rounded-sm border-2 border-ink bg-card text-base"
+            />
+          </Field>
+
+          <div className="grid gap-6 sm:grid-cols-2">
+            <Field label="Famosos por lista" hint="Entre 1 y 100.">
+              <Input
+                type="number"
+                min={1}
+                max={100}
+                value={maxBets}
+                onChange={(e) => setMaxBets(Number.parseInt(e.target.value) || 0)}
+                className="num h-11 rounded-sm border-2 border-ink bg-card text-base"
+              />
+            </Field>
+            <Field
+              label="Cierre de listas"
+              hint={deadlineError ?? `Como muy tarde, ${formatDate(cap)}.`}
+              error={!!deadlineError}
+            >
+              <Input
+                type="date"
+                value={deadline}
+                min={toDateInputValue(new Date())}
+                max={toDateInputValue(cap)}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="h-11 rounded-sm border-2 border-ink bg-card text-base"
+              />
+            </Field>
           </div>
-        </div>
 
-        {/* Step 1: Basic Information */}
-        {currentStep === 1 && (
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Users className="w-5 h-5" />
-                <CardTitle className="text-lg sm:text-xl">
-                  Información del Grupo
-                </CardTitle>
-              </div>
-              <CardDescription className="text-sm sm:text-base">
-                Proporciona la información básica para tu nuevo grupo de
-                necroporra
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="space-y-2">
-                <Label htmlFor="name" className="text-sm font-medium">
-                  Nombre del Grupo *
-                </Label>
-                <Input
-                  id="name"
-                  maxLength={80}
-                  placeholder={`Ej: Amigos del Barrio ${new Date().getFullYear() + 1}`}
-                  value={groupData.name}
-                  onChange={(e) =>
-                    setGroupData({ ...groupData, name: e.target.value })
-                  }
-                  className="text-base sm:text-sm"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Elige un nombre único y memorable para tu grupo
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="description" className="text-sm font-medium">
-                  Descripción *
-                </Label>
-                <Textarea
-                  id="description"
-                  maxLength={500}
-                  placeholder="Describe tu grupo, las reglas especiales, o cualquier información relevante..."
-                  value={groupData.description}
-                  onChange={(e) =>
-                    setGroupData({ ...groupData, description: e.target.value })
-                  }
-                  rows={4}
-                  className="text-base sm:text-sm resize-none"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Esta descripción será visible para todos los miembros del
-                  grupo
-                </p>
-              </div>
-
-              <div className="flex justify-end pt-4">
-                <Button
-                  onClick={handleNext}
-                  disabled={!isStep1Valid}
-                  className="w-full sm:w-auto"
-                >
-                  Siguiente Paso
-                  <ArrowRight className="w-4 h-4 ml-2" />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Step 2: Configuration */}
-        {currentStep === 2 && (
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Settings className="w-5 h-5" />
-                <CardTitle className="text-lg sm:text-xl">
-                  Configuración del Juego
-                </CardTitle>
-              </div>
-              <CardDescription className="text-sm sm:text-base">
-                Define las reglas y límites para las apuestas en tu grupo
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="space-y-2">
-                <Label htmlFor="maxBets" className="text-sm font-medium">
-                  Número máximo de apuestas por persona *
-                </Label>
-                <Input
-                  id="maxBets"
-                  type="number"
-                  min="1"
-                  max="50"
-                  value={groupData.maxBets}
-                  onChange={(e) =>
-                    setGroupData({
-                      ...groupData,
-                      maxBets: Number.parseInt(e.target.value) || 0,
-                    })
-                  }
-                  className="text-base sm:text-sm"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Cada miembro podrá apostar por un máximo de{" "}
-                  {groupData.maxBets} famosos
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="deadline" className="text-sm font-medium">
-                  Fecha límite para enviar listas *
-                </Label>
-                <Input
-                  id="deadline"
-                  type="date"
-                  value={groupData.deadline}
-                  onChange={(e) =>
-                    setGroupData({ ...groupData, deadline: e.target.value })
-                  }
-                  min={new Date().toISOString().split("T")[0]}
-                  className="text-base sm:text-sm"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Los miembros tendrán hasta esta fecha para completar sus
-                  listas
-                </p>
-              </div>
-
-              <div className="bg-muted/50 p-4 rounded-lg">
-                <h4 className="font-medium mb-2 text-sm sm:text-base">
-                  Próximamente:
-                </h4>
-                <ul className="text-sm text-muted-foreground space-y-1">
-                  <li>• Restricciones de edad (máx. 2 mayores de 80 años)</li>
-                  <li>
-                    • Categorías especiales (deportistas, actores, políticos)
-                  </li>
-                  <li>• Puntuación personalizada por categorías</li>
-                  <li>• Reglas de bonificación</li>
-                </ul>
-              </div>
-
-              <div className="flex flex-col sm:flex-row justify-between gap-3 pt-4">
-                <Button
-                  variant="outline"
-                  onClick={handleBack}
-                  className="w-full sm:w-auto order-2 sm:order-1 bg-transparent"
-                >
-                  <ArrowLeft className="w-4 h-4 mr-2" />
-                  Paso Anterior
-                </Button>
-                <Button
-                  onClick={handleNext}
-                  disabled={!isStep2Valid || creating}
-                  className="w-full sm:w-auto order-1 sm:order-2"
-                >
-                  {creating ? "Creando..." : "Crear Grupo"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
+          <button
+            type="submit"
+            disabled={!valid || creating}
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-sm bg-primary text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40 sm:w-auto sm:px-8"
+          >
+            {creating && <Loader2 className="h-4 w-4 animate-spin" />}
+            {creating ? "Creando..." : "Crear grupo"}
+          </button>
+        </form>
       </div>
     </div>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  error?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className="kicker mb-2 block !text-foreground">{label}</span>
+      {children}
+      {hint && (
+        <span className={`mt-1.5 block text-xs ${error ? "text-blood" : "text-muted-foreground"}`}>
+          {hint}
+        </span>
+      )}
+    </label>
   );
 }

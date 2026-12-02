@@ -60,6 +60,19 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
+    // Listas abiertas: grupo en draft y plazo sin vencer. Al llegar la fecha
+    // límite el grupo queda cerrado aunque nadie cambie su estado.
+    function listsOpen(g) {
+      return groupData(g).status == "draft" && request.time < groupData(g).deadline;
+    }
+
+    // Fecha límite máxima de una temporada: 1 de febrero (margen por zona horaria)
+    function deadlineOk(data) {
+      return data.deadline is timestamp
+        && data.season is int
+        && data.deadline <= timestamp.date(data.season, 2, 2);
+    }
+
     function tierLimit(tier) {
       return tier == "pro" ? 10 : 1;
     }
@@ -141,14 +154,15 @@ service cloud.firestore {
         && request.resource.data.status == "draft"
         && request.resource.data.keys().hasOnly([
           "id", "name", "description", "status", "deadline", "creatorId",
-          "createdAt", "settings", "activityLog"
+          "createdAt", "settings", "activityLog", "season"
         ])
+        && deadlineOk(request.resource.data)
+        && request.resource.data.deadline > request.time
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80
         && request.resource.data.description is string
         && request.resource.data.description.size() <= 500
-        && request.resource.data.deadline is timestamp
         && request.resource.data.settings.keys().hasOnly(["maxBets"])
         && request.resource.data.settings.maxBets is int
         && request.resource.data.settings.maxBets >= 1
@@ -172,8 +186,10 @@ service cloud.firestore {
       allow update: if isGroupAdmin(groupId)
         && changed().hasOnly([
           "name", "description", "deadline", "settings", "status",
-          "inviteLink", "activityLog", "closedAt", "finishedAt", "winnerIds"
+          "inviteLink", "activityLog", "closedAt", "finishedAt", "winnerIds",
+          "season"
         ])
+        && (!changed().hasAny(["deadline", "season"]) || deadlineOk(request.resource.data))
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80
@@ -186,7 +202,12 @@ service cloud.firestore {
           || (resource.data.status == "draft" && request.resource.data.status == "activo")
           || (resource.data.status == "activo" && request.resource.data.status == "finalizado")
           || (resource.data.status == "finalizado" && request.resource.data.status == "activo")
-        );
+          // nueva temporada: vuelve a draft con el año siguiente
+          || (resource.data.status == "finalizado" && request.resource.data.status == "draft"
+              && request.resource.data.season is int
+              && request.resource.data.season > resource.data.get("season", 0))
+        )
+        && (!changed().hasAny(["season"]) || request.resource.data.status == "draft");
 
       // Quien se une con invitación solo puede añadir una entrada al log
       allow update: if signedIn()
@@ -227,7 +248,7 @@ service cloud.firestore {
           && exists(invitePath(request.resource.data.inviteId))
           && get(invitePath(request.resource.data.inviteId)).data.groupId == groupId
           && groupData(groupId).get("inviteLink", "") == request.resource.data.inviteId
-          && groupData(groupId).status == "draft";
+          && listsOpen(groupId);
 
         // El propio miembro solo puede actualizar cuántas apuestas lleva
         allow update: if signedIn()
@@ -236,18 +257,18 @@ service cloud.firestore {
           && request.resource.data.betCount is int
           && request.resource.data.betCount >= 0
           && request.resource.data.betCount <= groupData(groupId).settings.maxBets
-          && groupData(groupId).status == "draft";
+          && listsOpen(groupId);
 
         // Admin del grupo: roles y puntos. Nadie puede degradar al creador.
         allow update: if isGroupAdmin(groupId)
-          && changed().hasOnly(["role", "points"])
+          && changed().hasOnly(["role", "points", "betCount"])
           && request.resource.data.role in ["admin", "member"]
           && request.resource.data.points is int
           && request.resource.data.points >= 0
           && (memberId != groupData(groupId).creatorId || request.resource.data.role == "admin");
 
         allow update: if isGlobalAdmin()
-          && changed().hasOnly(["role", "points"]);
+          && changed().hasOnly(["role", "points", "betCount"]);
 
         allow delete: if signedIn()
           && (
@@ -266,17 +287,17 @@ service cloud.firestore {
         allow get: if signedIn()
           && (
             memberId == uid()
-            || (isMember(groupId) && groupData(groupId).status != "draft")
+            || (isMember(groupId) && !listsOpen(groupId))
             || isGlobalAdmin()
           );
-        allow list: if (isMember(groupId) && groupData(groupId).status != "draft")
+        allow list: if (isMember(groupId) && !listsOpen(groupId))
           || isGlobalAdmin();
 
         // El dueño crea/edita su lista solo mientras el grupo está en draft
         allow create, update: if signedIn()
           && memberId == uid()
           && isMember(groupId)
-          && groupData(groupId).status == "draft"
+          && listsOpen(groupId)
           && request.resource.data.keys().hasOnly(["bets", "updatedAt"])
           && request.resource.data.bets is list
           && request.resource.data.bets.size() <= groupData(groupId).settings.maxBets;
@@ -290,6 +311,19 @@ service cloud.firestore {
         allow delete: if signedIn()
           && (memberId == uid() || isGroupAdmin(groupId) || isGlobalAdmin());
       }
+
+      // ----- Historial de temporadas (clasificación final congelada) -----
+      match /seasons/{season} {
+        allow read: if isMember(groupId) || isGlobalAdmin();
+        allow create, update: if isGroupAdmin(groupId) || isGlobalAdmin();
+        allow delete: if (isGroupAdmin(groupId) && !existsAfter(groupPath(groupId)))
+          || isGlobalAdmin();
+      }
+    }
+
+    // Estadísticas globales (panel de admin)
+    match /{path=**}/seasons/{season} {
+      allow read: if isGlobalAdmin();
     }
 
     // ---------- Invitaciones ----------

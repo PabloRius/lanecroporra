@@ -1,42 +1,32 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/providers/sidebar-provider";
-import { Menu, Users } from "lucide-react";
+import { Menu } from "lucide-react";
+import Link from "next/link";
 
 export default function DashboardPage() {
   const { setOpen } = useSidebar();
   return (
-    <div className="flex-1 flex h-full flex-col">
-      <div className="lg:hidden p-4 border-b border-border bg-card">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setOpen()}
-          className="w-full justify-start"
+    <div className="paper flex min-h-full flex-col items-center justify-center p-6 text-center">
+      <p className="kicker">Sección de grupos</p>
+      <h1 className="mt-2 text-4xl font-black sm:text-5xl">Elige tu porra</h1>
+      <p className="mt-3 max-w-sm text-muted-foreground">
+        Abre uno de tus grupos para ver la clasificación y tu lista, o crea uno
+        nuevo para esta temporada.
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        <button
+          onClick={setOpen}
+          className="inline-flex h-10 items-center gap-2 rounded-sm border-2 border-ink px-4 text-sm font-semibold hover:bg-accent lg:hidden"
         >
-          <Menu className="w-4 h-4 mr-2" />
-          Seleccionar Grupo
-        </Button>
-      </div>
-
-      <div className="flex-1 flex items-center justify-center p-4">
-        <div className="text-center text-muted-foreground max-w-sm">
-          <Users className="w-12 h-12 lg:w-16 lg:h-16 mx-auto mb-4 opacity-50" />
-          <h3 className="text-lg font-semibold mb-2">Selecciona un grupo</h3>
-          <p className="text-sm lg:text-base">
-            Elige un grupo de la lista para ver su información y gestionar tus
-            listas
-          </p>
-          <Button
-            variant="outline"
-            className="mt-4 lg:hidden bg-transparent"
-            onClick={() => setOpen()}
-          >
-            <Menu className="w-4 h-4 mr-2" />
-            Ver Grupos
-          </Button>
-        </div>
+          <Menu className="h-4 w-4" /> Ver mis grupos
+        </button>
+        <Link
+          href="/dashboard/create-group"
+          className="inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"
+        >
+          Crear grupo
+        </Link>
       </div>
     </div>
   );

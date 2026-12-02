@@ -1,9 +1,9 @@
-import { computePoints, gameStart } from "@/lib/scoring";
+import { computePoints } from "@/lib/scoring";
+import { listsOpen } from "@/lib/season";
 import { getDeathStatuses } from "@/lib/wikidata";
 import { BetDoc } from "@/models/Bet";
 import { GroupDoc } from "@/models/Group";
 import { StoredListDoc } from "@/models/List";
-import { toDate } from "@/lib/dates";
 import {
   arrayUnion,
   collection,
@@ -18,6 +18,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase/clientApp";
+import { mapGroup } from "./groups";
 
 /**
  * Índice global: review-record/{wikidataId}/lists/{uid_groupId}.
@@ -89,17 +90,7 @@ export async function reviewAllRecords(): Promise<ReviewSummary> {
   const loadGroup = async (groupId: string) => {
     if (!groupCache.has(groupId)) {
       const snap = await getDoc(doc(db, "groups", groupId));
-      groupCache.set(
-        groupId,
-        snap.exists()
-          ? ({
-              ...(snap.data() as GroupDoc),
-              id: groupId,
-              deadline: toDate(snap.data().deadline) ?? new Date(),
-              closedAt: toDate(snap.data().closedAt),
-            } as GroupDoc)
-          : null
-      );
+      groupCache.set(groupId, snap.exists() ? mapGroup(groupId, snap.data()) : null);
     }
     return groupCache.get(groupId) ?? null;
   };
@@ -151,10 +142,8 @@ export async function reviewAllRecords(): Promise<ReviewSummary> {
 
         const batch = writeBatch(db);
         batch.update(listRef, { bets: newBets, updatedAt: new Date() });
-        if (group.status === "activo") {
-          batch.update(memberRef, {
-            points: computePoints(newBets, gameStart(group)),
-          });
+        if (!listsOpen(group)) {
+          batch.update(memberRef, { points: computePoints(newBets, group) });
           if (!loggedGroups.has(groupId)) {
             loggedGroups.add(groupId);
             batch.update(doc(db, "groups", groupId), {

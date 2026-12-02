@@ -1,5 +1,5 @@
 import { toDate } from "@/lib/dates";
-import { ProfileDoc, UserDoc, UserStats } from "@/models/User";
+import { ProfileDoc, UserDoc } from "@/models/User";
 import { User } from "firebase/auth";
 import {
   arrayRemove,
@@ -13,7 +13,6 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { db } from "../firebase/clientApp";
-import { getGroupById } from "./groups";
 
 function mapUser(id: string, data: Record<string, unknown>): UserDoc {
   return {
@@ -120,36 +119,4 @@ export async function removeGroupFromUser(userId: string, groupId: string) {
   await updateDoc(doc(db, "users", userId), {
     groups: arrayRemove(groupId),
   });
-}
-
-export async function getUserStats(userId: string): Promise<UserStats | null> {
-  const user = await getUserById(userId);
-  if (!user) return null;
-
-  let totalPoints = 0;
-  let activeGroups = 0;
-  let finishedGroups = 0;
-  let victories = 0;
-
-  const groups = await Promise.all(
-    user.groups.map((g) => getGroupById(g, userId).catch(() => null))
-  );
-
-  for (const group of groups) {
-    const me = group?.members?.[userId];
-    if (!group || !me) continue;
-    totalPoints += me.points || 0;
-    if (group.status === "finalizado") {
-      finishedGroups += 1;
-      if (group.winnerIds?.includes(userId)) victories += 1;
-    } else {
-      activeGroups += 1;
-    }
-  }
-
-  return {
-    totalPoints,
-    victories: Math.max(victories, user.victories || 0),
-    games: { active: activeGroups, finished: finishedGroups },
-  };
 }
