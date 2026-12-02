@@ -39,3 +39,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# credenciales de Firebase (cuenta de servicio para scripts/migrate-v2.mjs)
+service-account*.json
+*-firebase-adminsdk-*.json
+
+# emuladores
+firebase-debug.log
+firestore-debug.log
+ui-debug.log

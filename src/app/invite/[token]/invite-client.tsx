@@ -22,11 +22,15 @@ import {
   Lock,
   Timer,
 } from "lucide-react";
-import { redirect } from "next/navigation";
+import { getTimeLeft } from "@/lib/dates";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
 export default function InviteClientPage({ token }: { token: string }) {
-  const { currentUser, loading: userLoading } = useAuth();
+  const { currentUser, loading: userLoading, reloadUserDoc } = useAuth();
+  const router = useRouter();
 
   const [groupData, setGroupData] = useState<GroupDoc | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,6 +42,7 @@ export default function InviteClientPage({ token }: { token: string }) {
       try {
         if (!currentUser) {
           setGroupData(null);
+          setLoading(false);
           return;
         }
         const data = await resolveInviteGroup(token, currentUser?.uid);
@@ -59,25 +64,18 @@ export default function InviteClientPage({ token }: { token: string }) {
       setJoining(false);
       return;
     }
-    await joinGroup(currentUser?.uid, token);
-    setJoining(false);
-    redirect("/dashboard");
-  };
-
-  const calculateTimeLeft = (deadline: Date) => {
-    const now = new Date();
-    const deadlineDate = new Date(deadline);
-    const timeDiff = deadlineDate.getTime() - now.getTime();
-
-    if (timeDiff <= 0) {
-      return { months: 0, days: 0, expired: true };
+    try {
+      const { groupId } = await joinGroup(currentUser.uid, token);
+      await reloadUserDoc();
+      toast.success("¡Te has unido al grupo!");
+      router.push(`/dashboard/${groupId}/edit-list`);
+    } catch (err) {
+      console.error(err);
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo unir al grupo"
+      );
+      setJoining(false);
     }
-
-    const days = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
-    const months = Math.floor(days / 30);
-    const remainingDays = days % 30;
-
-    return { months, days: remainingDays, expired: false };
   };
 
   if (loading || userLoading) {
@@ -99,11 +97,14 @@ export default function InviteClientPage({ token }: { token: string }) {
               <p className="text-muted-foreground mb-4">
                 Inicia sesión para aceptar esta invitación
               </p>
-              <Button
-                onClick={() => redirect(`/login?returnUrl=/invite/${token}`)}
-                className="w-full"
-              >
-                Iniciar Sesión
+              <Button asChild className="w-full">
+                <Link
+                  href={`/login?returnUrl=${encodeURIComponent(
+                    `/invite/${token}`
+                  )}`}
+                >
+                  Iniciar Sesión
+                </Link>
               </Button>
             </div>
           </CardContent>
@@ -124,8 +125,8 @@ export default function InviteClientPage({ token }: { token: string }) {
               <p className="text-muted-foreground mb-4">
                 El enlace ha caducado o es inválido
               </p>
-              <Button onClick={() => redirect("/dashboard")} className="w-full">
-                Volver al Dashboard
+              <Button asChild className="w-full">
+                <Link href="/dashboard">Volver al Dashboard</Link>
               </Button>
             </div>
           </CardContent>
@@ -139,10 +140,11 @@ export default function InviteClientPage({ token }: { token: string }) {
     !!groupData?.members &&
     !!groupData.members[currentUser.uid];
 
-  const timeLeft = calculateTimeLeft(groupData.deadline);
-  const isGroupActive = groupData.status === "activo";
+  const timeLeft = getTimeLeft(groupData.deadline);
+  const isGroupActive = groupData.status !== "draft";
+  const isRevoked = groupData.inviteLink !== token;
   const isProrroga = timeLeft.expired && !isGroupActive;
-  const canJoin = !isGroupActive && !isMember;
+  const canJoin = !isGroupActive && !isMember && !isRevoked;
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -233,16 +235,20 @@ export default function InviteClientPage({ token }: { token: string }) {
                 "Ya eres miembro"
               ) : isGroupActive ? (
                 "Grupo Cerrado"
+              ) : isRevoked ? (
+                "Enlace revocado"
               ) : (
                 "Unirse ahora"
               )}
             </Button>
             <Button
               variant="outline"
-              onClick={() => redirect("/dashboard")}
+              asChild
               className="flex-1 h-12 bg-transparent"
             >
-              Volver
+              <Link href={isMember ? `/dashboard/${groupData.id}` : "/dashboard"}>
+                {isMember ? "Ir al grupo" : "Volver"}
+              </Link>
             </Button>
           </div>
 

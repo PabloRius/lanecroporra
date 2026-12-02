@@ -22,8 +22,8 @@ export function ResolveUserId({ userId }: { userId: string }) {
   }, [userId]);
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <div className="text-muted-foreground">…</div>;
   }
 
-  return <div className="truncate">{userName || "User not found"}</div>;
+  return <div className="truncate">{userName || "Usuario desconocido"}</div>;
 }

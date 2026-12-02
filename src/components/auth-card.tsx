@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { auth } from "@/lib/firebase/clientApp";
-import { createUser } from "@/lib/firestore/users";
 import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { Chrome } from "lucide-react";
 import { Button } from "./ui/button";
@@ -22,8 +21,8 @@ export function AuthCard() {
     });
 
     try {
-      const result = await signInWithPopup(auth, provider);
-      await createUser(result.user);
+      // El AuthProvider crea el usuario y su perfil al detectar la sesión
+      await signInWithPopup(auth, provider);
     } catch (error) {
       console.error("Error al iniciar sesión:", error);
     }

@@ -1,0 +1,392 @@
+// Tests de las reglas de Firestore. Ejecutar con:  npm run test:rules
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import {
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+} from "firebase/firestore";
+import { readFileSync } from "node:fs";
+import { after, before, beforeEach, describe, test } from "node:test";
+
+let env;
+const now = Timestamp.now();
+const future = Timestamp.fromDate(new Date(Date.now() + 86400000 * 30));
+const bet = (id) => ({ type: "person", name: id, wikidataId: id, status: "alive" });
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-necroporra",
+    firestore: { rules: readFileSync("firestore.rules", "utf8") },
+  });
+});
+
+after(async () => env?.cleanup());
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const user = (uid, extra = {}) =>
+      setDoc(doc(db, "users", uid), {
+        uid, email: `${uid}@x.com`, displayName: uid, createdAt: now,
+        groups: [], role: "user", status: "active", tier: "free",
+        createdGroupsCount: 0, ...extra,
+      });
+    await user("alice", { groups: ["g1"], createdGroupsCount: 1 });
+    await user("bob", { groups: ["g1"] });
+    await user("carol");
+    await user("dave", { groups: ["g2"], createdGroupsCount: 1 });
+    await user("root", { role: "admin" });
+
+    const group = (id, creator, status, inviteLink) =>
+      setDoc(doc(db, "groups", id), {
+        id, name: id, description: "", status, deadline: future,
+        creatorId: creator, createdAt: now, settings: { maxBets: 3 },
+        activityLog: [], inviteLink,
+      });
+    await group("g1", "alice", "draft", "inv1");
+    await group("g2", "dave", "activo", "inv2");
+    await setDoc(doc(db, "invites", "inv1"), { groupId: "g1", createdBy: "alice", createdAt: now });
+    await setDoc(doc(db, "invites", "inv2"), { groupId: "g2", createdBy: "dave", createdAt: now });
+    await setDoc(doc(db, "invites", "old"), { groupId: "g1", createdBy: "alice", createdAt: now });
+
+    const member = (g, uid, role) =>
+      setDoc(doc(db, "groups", g, "members", uid), { role, joinedAt: now, points: 0, betCount: 1 });
+    await member("g1", "alice", "admin");
+    await member("g1", "bob", "member");
+    await member("g2", "dave", "admin");
+    await member("g2", "bob", "member");
+    await setDoc(doc(db, "groups", "g1", "lists", "alice"), { bets: [bet("Q1")] });
+    await setDoc(doc(db, "groups", "g1", "lists", "bob"), { bets: [bet("Q2")] });
+    await setDoc(doc(db, "groups", "g2", "lists", "dave"), { bets: [bet("Q3")] });
+    await setDoc(doc(db, "groups", "g2", "lists", "bob"), { bets: [bet("Q4")] });
+    await setDoc(doc(db, "review-record", "Q1"), { status: "alive", createdAt: now });
+  });
+});
+
+const as = (uid) => env.authenticatedContext(uid).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+describe("users", () => {
+  test("no puedes hacerte admin ni pro", async () => {
+    await assertFails(updateDoc(doc(as("bob"), "users/bob"), { role: "admin" }));
+    await assertFails(updateDoc(doc(as("bob"), "users/bob"), { tier: "pro" }));
+    await assertFails(updateDoc(doc(as("bob"), "users/bob"), { victories: 9 }));
+    await assertSucceeds(updateDoc(doc(as("bob"), "users/bob"), { displayName: "Bobby" }));
+  });
+
+  test("no puedes bajar tu contador de grupos creados a mano", async () => {
+    await assertFails(updateDoc(doc(as("alice"), "users/alice"), { createdGroupsCount: 0 }));
+  });
+
+  test("los datos privados (email) no son públicos", async () => {
+    await assertFails(getDoc(doc(as("bob"), "users/alice")));
+    await assertSucceeds(getDoc(doc(as("bob"), "users/bob")));
+    await assertFails(getDocs(collection(as("bob"), "users")));
+    await assertSucceeds(getDocs(collection(as("root"), "users")));
+  });
+
+  test("al registrarte no puedes elegir rol", async () => {
+    const base = { uid: "eve", email: "e", displayName: "e", createdAt: now, groups: [], status: "active", tier: "free" };
+    await assertFails(setDoc(doc(as("eve"), "users/eve"), { ...base, role: "admin" }));
+    await assertSucceeds(setDoc(doc(as("eve"), "users/eve"), { ...base, role: "user" }));
+  });
+
+  test("perfil público: legible por todos, editable solo por uno mismo", async () => {
+    await assertSucceeds(setDoc(doc(as("bob"), "profiles/bob"), { displayName: "Bob", photoURL: null }));
+    await assertFails(setDoc(doc(as("bob"), "profiles/alice"), { displayName: "x" }));
+    await assertSucceeds(getDoc(doc(as("carol"), "profiles/bob")));
+  });
+});
+
+describe("miembros y puntos", () => {
+  test("un miembro no puede tocarse los puntos ni el rol", async () => {
+    await assertFails(updateDoc(doc(as("bob"), "groups/g1/members/bob"), { points: 99 }));
+    await assertFails(updateDoc(doc(as("bob"), "groups/g1/members/bob"), { role: "admin" }));
+    await assertSucceeds(updateDoc(doc(as("bob"), "groups/g1/members/bob"), { betCount: 2 }));
+  });
+
+  test("un admin de grupo no puede degradar al creador", async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "groups/g1/members/bob"), { role: "admin" })
+    );
+    await assertFails(updateDoc(doc(as("bob"), "groups/g1/members/alice"), { role: "member" }));
+    await assertSucceeds(updateDoc(doc(as("bob"), "groups/g1/members/alice"), { points: 1 }));
+  });
+
+  test("admin global puede corregir puntos", async () => {
+    await assertSucceeds(updateDoc(doc(as("root"), "groups/g2/members/bob"), { points: 1 }));
+  });
+
+  test("los no miembros no ven a los miembros", async () => {
+    await assertFails(getDocs(collection(as("carol"), "groups/g1/members")));
+    await assertSucceeds(getDocs(collection(as("bob"), "groups/g1/members")));
+  });
+
+  test("el creador no puede abandonar; un miembro sí", async () => {
+    await assertFails(deleteDoc(doc(as("alice"), "groups/g1/members/alice")));
+    await assertSucceeds(deleteDoc(doc(as("bob"), "groups/g1/members/bob")));
+  });
+});
+
+describe("invitaciones", () => {
+  const join = (uid, group, inviteId, role = "member") => {
+    const db = as(uid);
+    const b = writeBatch(db);
+    b.set(doc(db, "groups", group, "members", uid), {
+      role, joinedAt: now, points: 0, betCount: 0, inviteId,
+    });
+    b.update(doc(db, "users", uid), { groups: arrayUnion(group) });
+    b.update(doc(db, "groups", group), {
+      activityLog: arrayUnion({ message: `${uid} se unió`, timestamp: now }),
+    });
+    return b.commit();
+  };
+
+  test("unirse con la invitación vigente funciona", async () => {
+    await assertSucceeds(join("carol", "g1", "inv1"));
+  });
+
+  test("no puedes entrar como admin", async () => {
+    await assertFails(join("carol", "g1", "inv1", "admin"));
+  });
+
+  test("no sirve la invitación de otro grupo", async () => {
+    await assertFails(join("carol", "g1", "inv2"));
+  });
+
+  test("no sirve una invitación revocada", async () => {
+    await assertFails(join("carol", "g1", "old"));
+  });
+
+  test("no puedes unirte a un grupo ya empezado", async () => {
+    await assertFails(join("carol", "g2", "inv2"));
+  });
+
+  test("la vista previa es pública pero no se pueden listar", async () => {
+    await assertSucceeds(getDoc(doc(anon(), "invites/inv1")));
+    await assertFails(getDocs(collection(anon(), "invites")));
+    await assertFails(getDocs(collection(as("bob"), "invites")));
+  });
+
+  test("solo un admin del grupo crea invitaciones", async () => {
+    const inv = { groupId: "g1", createdBy: "bob", createdAt: now };
+    await assertFails(setDoc(doc(as("bob"), "invites/x"), inv));
+    await assertSucceeds(setDoc(doc(as("alice"), "invites/y"), { ...inv, createdBy: "alice" }));
+  });
+});
+
+describe("listas", () => {
+  test("en draft solo ves tu propia lista", async () => {
+    await assertSucceeds(getDoc(doc(as("bob"), "groups/g1/lists/bob")));
+    await assertFails(getDoc(doc(as("bob"), "groups/g1/lists/alice")));
+    await assertFails(getDocs(collection(as("bob"), "groups/g1/lists")));
+    // ni siquiera el admin del grupo
+    await assertFails(getDoc(doc(as("alice"), "groups/g1/lists/bob")));
+  });
+
+  test("con el juego empezado los miembros ven todas", async () => {
+    await assertSucceeds(getDocs(collection(as("bob"), "groups/g2/lists")));
+    await assertFails(getDocs(collection(as("carol"), "groups/g2/lists")));
+  });
+
+  test("editar tu lista: solo en draft y sin pasarte del máximo", async () => {
+    const mine = doc(as("bob"), "groups/g1/lists/bob");
+    await assertSucceeds(setDoc(mine, { bets: [bet("Q2"), bet("Q5")] }));
+    await assertFails(setDoc(mine, { bets: [bet("a"), bet("b"), bet("c"), bet("d")] }));
+    await assertFails(setDoc(doc(as("bob"), "groups/g2/lists/bob"), { bets: [bet("Q9")] }));
+    await assertFails(setDoc(doc(as("bob"), "groups/g1/lists/alice"), { bets: [] }));
+  });
+
+  test("admin del grupo puede marcar fallecidos con el juego activo", async () => {
+    await assertSucceeds(
+      updateDoc(doc(as("dave"), "groups/g2/lists/bob"), {
+        bets: [{ ...bet("Q4"), status: "deceased" }],
+      })
+    );
+    await assertFails(
+      updateDoc(doc(as("dave"), "groups/g2/lists/bob"), { bets: [] })
+    );
+  });
+});
+
+describe("grupos", () => {
+  test("solo los admins editan el grupo y el estado avanza en orden", async () => {
+    await assertFails(updateDoc(doc(as("bob"), "groups/g1"), { name: "hack" }));
+    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { name: "nuevo" }));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { status: "finalizado" }));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { creatorId: "bob" }));
+    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { status: "activo", closedAt: now }));
+  });
+
+  const create = (uid, id, count) => {
+    const db = as(uid);
+    const b = writeBatch(db);
+    b.set(doc(db, "groups", id), {
+      id, name: "G", description: "", status: "draft", deadline: future,
+      creatorId: uid, createdAt: now, settings: { maxBets: 10 }, activityLog: [],
+    });
+    b.set(doc(db, "groups", id, "members", uid), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+    b.update(doc(db, "users", uid), { groups: arrayUnion(id), createdGroupsCount: count });
+    return b.commit();
+  };
+
+  test("límite de grupos del plan gratuito", async () => {
+    await assertSucceeds(create("carol", "c1", 1));
+    await assertFails(create("carol", "c2", 2));
+    await assertFails(create("alice", "a2", 2));
+  });
+
+  test("no puedes crear un grupo sin subir el contador", async () => {
+    await assertFails(create("carol", "c1", 0));
+  });
+
+  test("solo el creador borra el grupo, y recupera su hueco", async () => {
+    const dbBob = as("bob");
+    await assertFails(deleteDoc(doc(dbBob, "groups/g1")));
+
+    const db = as("alice");
+    const b = writeBatch(db);
+    b.delete(doc(db, "invites/inv1"));
+    b.delete(doc(db, "groups/g1/members/alice"));
+    b.delete(doc(db, "groups/g1"));
+    b.update(doc(db, "users/alice"), {
+      groups: [], createdGroupsCount: 0, lastDeletedGroupId: "g1",
+    });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(create("alice", "a2", 1));
+  });
+
+  test("no puedes leer todos los grupos salvo admin global", async () => {
+    await assertFails(getDocs(collection(as("bob"), "groups")));
+    await assertSucceeds(getDocs(collection(as("root"), "groups")));
+    await assertSucceeds(getDoc(doc(as("carol"), "groups/g1")));
+  });
+});
+
+describe("review-record", () => {
+  test("cualquiera registra un famoso vivo, solo admins lo matan", async () => {
+    await assertSucceeds(setDoc(doc(as("bob"), "review-record/Q9"), { status: "alive", createdAt: now }));
+    await assertFails(setDoc(doc(as("bob"), "review-record/Q8"), { status: "deceased", createdAt: now }));
+    await assertFails(updateDoc(doc(as("bob"), "review-record/Q1"), { status: "deceased" }));
+    await assertSucceeds(updateDoc(doc(as("root"), "review-record/Q1"), { status: "deceased" }));
+  });
+
+  test("entradas del índice solo para tus propios grupos", async () => {
+    await assertSucceeds(setDoc(doc(as("bob"), "review-record/Q1/lists/bob_g1"), { userId: "bob", groupId: "g1" }));
+    // idempotente
+    await assertSucceeds(setDoc(doc(as("bob"), "review-record/Q1/lists/bob_g1"), { userId: "bob", groupId: "g1" }));
+    await assertFails(setDoc(doc(as("carol"), "review-record/Q1/lists/carol_g1"), { userId: "carol", groupId: "g1" }));
+    await assertFails(setDoc(doc(as("bob"), "review-record/Q1/lists/alice_g1"), { userId: "alice", groupId: "g1" }));
+  });
+});
+
+// Reproducen las escrituras exactas que hace src/lib/firestore/*
+describe("flujos de la app", () => {
+  const log = (m) => arrayUnion({ message: m, timestamp: now });
+
+  test("guardar lista (lista + betCount en el mismo batch)", async () => {
+    const db = as("bob");
+    const b = writeBatch(db);
+    b.set(doc(db, "groups/g1/lists/bob"), { bets: [bet("Q2"), bet("Q7")], updatedAt: now });
+    b.update(doc(db, "groups/g1/members/bob"), { betCount: 2 });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(setDoc(doc(db, "review-record/Q7"), { createdAt: now, status: "alive" }));
+    await assertSucceeds(setDoc(doc(db, "review-record/Q7/lists/bob_g1"), { userId: "bob", groupId: "g1" }));
+    await assertSucceeds(deleteDoc(doc(db, "review-record/Q7/lists/bob_g1")));
+  });
+
+  test("generar invitación nueva revocando la anterior", async () => {
+    const db = as("alice");
+    const b = writeBatch(db);
+    b.set(doc(db, "invites/inv9"), {
+      groupId: "g1", createdAt: now, createdBy: "alice", groupName: "g1", groupDescription: "",
+    });
+    b.delete(doc(db, "invites/inv1"));
+    b.update(doc(db, "groups/g1"), { inviteLink: "inv9" });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(updateDoc(doc(db, "invites/inv9"), { groupName: "x", groupDescription: "y" }));
+  });
+
+  test("expulsar a un miembro", async () => {
+    const db = as("alice");
+    const b = writeBatch(db);
+    b.delete(doc(db, "groups/g1/lists/bob"));
+    b.delete(doc(db, "groups/g1/members/bob"));
+    b.update(doc(db, "groups/g1"), { activityLog: log("bob fue expulsado") });
+    await assertSucceeds(b.commit());
+  });
+
+  test("abandonar el grupo", async () => {
+    const db = as("bob");
+    const b = writeBatch(db);
+    b.delete(doc(db, "groups/g1/lists/bob"));
+    b.delete(doc(db, "groups/g1/members/bob"));
+    b.update(doc(db, "users/bob"), { groups: [] });
+    await assertSucceeds(b.commit());
+  });
+
+  test("cerrar listas, recalcular y finalizar", async () => {
+    const db = as("alice");
+    await assertSucceeds(updateDoc(doc(db, "groups/g1"), {
+      status: "activo", closedAt: now, activityLog: log("Listas cerradas"),
+    }));
+    await assertSucceeds(getDocs(collection(db, "groups/g1/lists")));
+    await assertSucceeds(updateDoc(doc(db, "groups/g1/members/bob"), { points: 1 }));
+    await assertSucceeds(updateDoc(doc(db, "groups/g1"), {
+      status: "finalizado", finishedAt: now, winnerIds: ["bob"], activityLog: log("fin"),
+    }));
+  });
+
+  test("borrar grupo en draft con miembros (pasos 1-3 de deleteGroup)", async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), "review-record/Q2/lists/bob_g1"), { userId: "bob", groupId: "g1" })
+    );
+    const db = as("alice");
+    // el admin limpia el índice de otro miembro
+    await assertSucceeds(deleteDoc(doc(db, "review-record/Q2/lists/bob_g1")));
+    const b1 = writeBatch(db);
+    b1.delete(doc(db, "groups/g1/lists/alice"));
+    b1.delete(doc(db, "groups/g1/lists/bob"));
+    b1.delete(doc(db, "groups/g1/members/bob"));
+    await assertSucceeds(b1.commit());
+    const b2 = writeBatch(db);
+    b2.delete(doc(db, "invites/inv1"));
+    b2.delete(doc(db, "groups/g1/members/alice"));
+    b2.delete(doc(db, "groups/g1"));
+    b2.update(doc(db, "users/alice"), { groups: [], createdGroupsCount: 0, lastDeletedGroupId: "g1" });
+    await assertSucceeds(b2.commit());
+  });
+
+  test("revisión automática de fallecimientos (admin global)", async () => {
+    const db = as("root");
+    await assertSucceeds(getDocs(collection(db, "review-record")));
+    await assertSucceeds(getDocs(collection(db, "review-record/Q1/lists")));
+    await assertSucceeds(getDoc(doc(db, "groups/g2/lists/bob")));
+    const b = writeBatch(db);
+    b.update(doc(db, "groups/g2/lists/bob"), {
+      bets: [{ ...bet("Q4"), status: "deceased", diedAt: "2026-01-01" }], updatedAt: now,
+    });
+    b.update(doc(db, "groups/g2/members/bob"), { points: 1 });
+    b.update(doc(db, "groups/g2"), { activityLog: log("Q4 ha fallecido") });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(setDoc(doc(db, "review-record/Q1"), { status: "deceased", updatedAt: now }, { merge: true }));
+  });
+
+  test("barra lateral: comprobar membresía de un grupo ajeno no rompe", async () => {
+    // getGroupSummary lee el miembro propio; si no existe, devuelve null
+    await assertSucceeds(getDoc(doc(as("carol"), "groups/g1/members/carol")));
+    await assertFails(getDoc(doc(as("carol"), "groups/g1/members/bob")));
+  });
+});

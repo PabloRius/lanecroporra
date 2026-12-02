@@ -22,11 +22,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getAllGroups } from "@/lib/firestore/groups";
+import { closeGroupLists, getAllGroups } from "@/lib/firestore/groups";
 import { reviewAllRecords } from "@/lib/firestore/review-record";
-import { getAllUsers, getUserById } from "@/lib/firestore/users";
+import { getAllUsers } from "@/lib/firestore/users";
 import { GroupDoc } from "@/models/Group";
-import { UserDoc } from "@/models/User";
+import { isGlobalAdmin, UserDoc } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
 import {
   AlertTriangle,
@@ -41,7 +41,8 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 function AdminContent() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -63,25 +64,9 @@ function AdminContent() {
     setSelectedTab(newTab);
   };
 
-  const { currentUser, loading } = useAuth();
-  const [user, setUser] = useState<UserDoc | undefined | null>(undefined);
-
-  useEffect(() => {
-    if (currentUser && !loading) {
-      const fetchUser = async () => {
-        const userData = await getUserById(currentUser.uid);
-        if (!userData) {
-          console.error("User not found");
-          setUser(null);
-          return;
-        }
-        setUser(userData);
-      };
-      fetchUser();
-    }
-  }, [currentUser, loading]);
-
-  const isAdmin = user?.role === "admin" || "creator";
+  const { currentUser, userDoc: user, loading } = useAuth();
+  // Antes era `role === "admin" || "creator"`, que siempre es verdadero
+  const isAdmin = isGlobalAdmin(user);
 
   // All data
   const [allUsers, setAllUsers] = useState<UserDoc[] | undefined | null>(
@@ -91,32 +76,21 @@ function AdminContent() {
     undefined
   );
 
-  // Fetch all data
-  useEffect(() => {
-    if (!user || !isAdmin) return;
-    const fetchAllUsers = async () => {
-      try {
-        const result = await getAllUsers();
-        setAllUsers(result);
-      } catch (error) {
-        console.error(error);
-        setAllUsers(null);
-      }
-    };
-    const fetchAllGroups = async () => {
-      try {
-        const result = await getAllGroups();
-        setAllGroups(result);
-      } catch (error) {
-        console.error(error);
-        setAllGroups(null);
-      }
-    };
-    fetchAllUsers();
-    fetchAllGroups();
-  }, [user, isAdmin]);
+  const fetchAll = useCallback(async () => {
+    if (!currentUser || !isAdmin) return;
+    const [users, groups] = await Promise.all([
+      getAllUsers(),
+      getAllGroups(currentUser.uid),
+    ]);
+    setAllUsers(users);
+    setAllGroups(groups);
+  }, [currentUser, isAdmin]);
 
-  if (loading || user === undefined) {
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll]);
+
+  if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen gap-4">
         <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -127,7 +101,7 @@ function AdminContent() {
     );
   }
 
-  if (!isAdmin || user === null) {
+  if (!isAdmin || !user) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-background p-4">
         <Card className="max-w-md w-full border-red-200 dark:border-red-900">
@@ -164,19 +138,43 @@ function AdminContent() {
 
   const handleRunDeceaseCheck = async () => {
     setIsProcessing(true);
-    await reviewAllRecords();
-    setIsProcessing(false);
-    setShowDeceaseDialog(false);
+    try {
+      const summary = await reviewAllRecords();
+      toast.success(
+        `Revisados ${summary.checked} famosos: ${summary.deaths.length} fallecidos, ` +
+          `${summary.updatedLists} listas actualizadas` +
+          (summary.errors ? `, ${summary.errors} errores` : "")
+      );
+      await fetchAll();
+    } catch (err) {
+      console.error(err);
+      toast.error("Error al revisar fallecimientos");
+    } finally {
+      setIsProcessing(false);
+      setShowDeceaseDialog(false);
+    }
   };
 
-  const handleCloseAllLists = () => {
+  // Cierra los grupos en draft cuya fecha límite ya ha pasado
+  const expiredDrafts = (allGroups ?? []).filter(
+    (g) => g.status === "draft" && g.deadline.getTime() < Date.now()
+  );
+
+  const handleCloseAllLists = async () => {
     setIsProcessing(true);
-    // Simulate processing
-    setTimeout(() => {
-      setIsProcessing(false);
-      setShowCloseAllDialog(false);
-      alert("Todas las listas han sido cerradas correctamente.");
-    }, 1500);
+    let closed = 0;
+    for (const group of expiredDrafts) {
+      try {
+        await closeGroupLists(group.id);
+        closed += 1;
+      } catch (err) {
+        console.error("No se pudo cerrar", group.id, err);
+      }
+    }
+    toast.success(`${closed} de ${expiredDrafts.length} grupos cerrados`);
+    await fetchAll();
+    setIsProcessing(false);
+    setShowCloseAllDialog(false);
   };
 
   return (
@@ -192,7 +190,7 @@ function AdminContent() {
                   Admin Panel
                 </h1>
                 <p className="hidden xs:block text-[10px] sm:text-xs text-muted-foreground">
-                  Necroporra 2025
+                  Necroporra {new Date().getFullYear()}
                 </p>
               </div>
             </div>
@@ -242,8 +240,8 @@ function AdminContent() {
             </CardHeader>
             <CardContent className="p-4 sm:p-6 pt-0">
               <p className="text-xs text-muted-foreground mb-4">
-                Finaliza el período de edición para todas las listas en
-                &apos;draft&apos;.
+                Cierra los grupos en &apos;draft&apos; cuya fecha límite ya ha
+                pasado ({expiredDrafts.length}).
               </p>
               <Button
                 onClick={() => setShowCloseAllDialog(true)}
@@ -399,8 +397,9 @@ function AdminContent() {
               Cerrar Todas las Listas
             </DialogTitle>
             <DialogDescription>
-              Esta acción cerrará todas las listas activas inmediatamente. Los
-              usuarios no podrán modificar sus listas después de esto.
+              Se cerrarán las listas de {expiredDrafts.length} grupos cuya
+              fecha límite ya ha pasado. Sus miembros no podrán modificar sus
+              listas después de esto.
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
@@ -413,7 +412,7 @@ function AdminContent() {
                   </p>
                   <p>
                     {
-                      'Todas las listas en estado "activo" pasarán a estado "cerrado".'
+                      'Los grupos pasarán de "draft" a "activo" y empezarán a puntuar.'
                     }
                   </p>
                 </div>
@@ -432,8 +431,7 @@ function AdminContent() {
             <Button
               variant="destructive"
               onClick={handleCloseAllLists}
-              //   disabled={isProcessing}
-              disabled
+              disabled={isProcessing || expiredDrafts.length === 0}
               className="w-full sm:w-auto"
             >
               {isProcessing ? (

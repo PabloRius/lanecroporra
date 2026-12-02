@@ -15,7 +15,8 @@ import { createGroup } from "@/lib/firestore/groups";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
 import { ArrowLeft, ArrowRight, Settings, Users } from "lucide-react";
-import { redirect, useRouter } from "next/navigation";
+import { endOfLocalDay } from "@/lib/dates";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -30,23 +31,31 @@ export default function CreateGroup() {
     deadline: `${new Date().getFullYear()}-12-31`,
   });
   const { reloadGroups } = useSidebar();
+  const [creating, setCreating] = useState(false);
 
   const handleNext = async () => {
     try {
       if (currentStep < 2) {
         setCurrentStep(currentStep + 1);
       } else {
+        if (!currentUser || creating) return;
+        setCreating(true);
         const { groupId } = await createGroup({
-          ...groupData,
-          creatorId: currentUser!.uid,
-          deadline: new Date(groupData.deadline),
+          name: groupData.name,
+          description: groupData.description,
+          creatorId: currentUser.uid,
+          deadline: endOfLocalDay(groupData.deadline),
           settings: { maxBets: groupData.maxBets },
         });
-        reloadGroups();
+        await reloadGroups();
         router.push(`/dashboard/${groupId}`);
       }
     } catch (error) {
-      toast.error(`${error}`);
+      console.error(error);
+      toast.error(
+        error instanceof Error ? error.message : "No se pudo crear el grupo"
+      );
+      setCreating(false);
     }
   };
 
@@ -54,13 +63,17 @@ export default function CreateGroup() {
     if (currentStep > 1) {
       setCurrentStep(currentStep - 1);
     } else {
-      redirect("/dashboard");
+      router.push("/dashboard");
     }
   };
 
   const isStep1Valid =
     groupData.name.trim() !== "" && groupData.description.trim() !== "";
-  const isStep2Valid = groupData.maxBets > 0 && groupData.deadline !== "";
+  const isStep2Valid =
+    groupData.maxBets > 0 &&
+    groupData.maxBets <= 100 &&
+    groupData.deadline !== "" &&
+    endOfLocalDay(groupData.deadline).getTime() > Date.now();
 
   return (
     <div className="min-h-screen flex flex-1 bg-background p-4 sm:p-6 lg:p-8">
@@ -150,7 +163,8 @@ export default function CreateGroup() {
                 </Label>
                 <Input
                   id="name"
-                  placeholder="Ej: Amigos del Barrio 2024"
+                  maxLength={80}
+                  placeholder={`Ej: Amigos del Barrio ${new Date().getFullYear() + 1}`}
                   value={groupData.name}
                   onChange={(e) =>
                     setGroupData({ ...groupData, name: e.target.value })
@@ -168,6 +182,7 @@ export default function CreateGroup() {
                 </Label>
                 <Textarea
                   id="description"
+                  maxLength={500}
                   placeholder="Describe tu grupo, las reglas especiales, o cualquier información relevante..."
                   value={groupData.description}
                   onChange={(e) =>
@@ -280,10 +295,10 @@ export default function CreateGroup() {
                 </Button>
                 <Button
                   onClick={handleNext}
-                  disabled={!isStep2Valid}
+                  disabled={!isStep2Valid || creating}
                   className="w-full sm:w-auto order-1 sm:order-2"
                 >
-                  Crear Grupo
+                  {creating ? "Creando..." : "Crear Grupo"}
                 </Button>
               </div>
             </CardContent>

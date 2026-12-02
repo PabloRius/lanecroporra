@@ -1,95 +1,65 @@
+import { toDate } from "@/lib/dates";
 import { GroupDoc } from "@/models/Group";
 import { InviteDoc } from "@/models/Invite";
-import {
-  deleteDoc,
-  doc,
-  getDoc,
-  setDoc,
-  Timestamp,
-  updateDoc,
-} from "firebase/firestore";
+import { doc, getDoc, writeBatch } from "firebase/firestore";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../firebase/clientApp";
 import { getGroupById } from "./groups";
 
+/** Crea un enlace nuevo y revoca el anterior en la misma escritura. */
 export async function generateInvite(groupId: string, userId: string) {
   const groupRef = doc(db, "groups", groupId);
   const groupData = (await getDoc(groupRef)).data();
-
-  if (!groupData) {
-    throw new Error("Group not found");
-  }
+  if (!groupData) throw new Error("Group not found");
 
   const inviteId = uuidv4();
-  const inviteRef = doc(db, "invites", inviteId);
-
   const inviteData: InviteDoc = {
-    groupId: groupId,
+    groupId,
     createdAt: new Date(),
     createdBy: userId,
+    groupName: groupData.name ?? "",
+    groupDescription: groupData.description ?? "",
   };
-  await setDoc(inviteRef, inviteData);
 
-  const prevInviteLink = groupData.inviteLink;
-  if (prevInviteLink) {
-    const prevInviteRef = doc(db, "invites", prevInviteLink);
-
-    await deleteDoc(prevInviteRef);
+  const batch = writeBatch(db);
+  batch.set(doc(db, "invites", inviteId), inviteData);
+  if (groupData.inviteLink) {
+    batch.delete(doc(db, "invites", groupData.inviteLink));
   }
-
-  await updateDoc(groupRef, {
-    inviteLink: inviteId,
-  });
+  batch.update(groupRef, { inviteLink: inviteId });
+  await batch.commit();
 
   return inviteId;
 }
 
-export async function resolveInvite(
-  inviteId: string
-): Promise<InviteDoc | null> {
-  const inviteRef = doc(db, "invites", inviteId);
-  const inviteSnap = await getDoc(inviteRef);
-  const data = inviteSnap.data();
-
-  return inviteSnap.exists()
-    ? ({
-        ...data,
-        createdAt: (data!.createdAt as Timestamp).toDate(),
-      } as InviteDoc)
-    : null;
+export async function resolveInvite(inviteId: string): Promise<InviteDoc | null> {
+  const snap = await getDoc(doc(db, "invites", inviteId));
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  return { ...(data as InviteDoc), createdAt: toDate(data.createdAt) ?? new Date() };
 }
 
 export async function resolveInviteGroup(
   inviteId: string,
   userId?: string
 ): Promise<GroupDoc | null> {
-  const inviteData = await resolveInvite(inviteId);
-  if (!inviteData) return null;
-  const groupData = await getGroupById(inviteData.groupId, userId);
-  return groupData;
+  const invite = await resolveInvite(inviteId);
+  if (!invite) return null;
+  return getGroupById(invite.groupId, userId);
 }
 
+/**
+ * Para los metadatos del enlace (se ejecuta en el servidor sin sesión), así
+ * que solo usa la copia pública guardada en la invitación.
+ */
 export async function safeResolveInviteGroup(token: string) {
   try {
-    const inviteRef = doc(db, "invites", token);
-    const inviteSnap = await getDoc(inviteRef);
-
-    if (!inviteSnap.exists()) return null;
-
-    const inviteData = inviteSnap.data();
-    const { groupId } = inviteData;
-
-    const groupSnap = await getDoc(doc(db, "groups", groupId));
-
-    if (!groupSnap.exists()) return null;
-
-    const data = groupSnap.data();
-
-    // Importante: No devolvemos ni Timestamps ni referencias, solo strings/numbers
+    const invite = await resolveInvite(token);
+    if (!invite) return null;
     return {
-      id: groupSnap.id,
-      name: data.name || "Grupo sin nombre",
-      description: data.description || "", // corregido typo
+      id: invite.groupId,
+      name: invite.groupName || "un grupo",
+      description: invite.groupDescription || "",
     };
   } catch (error) {
     console.error("Error en safeResolveInviteGroup:", error);

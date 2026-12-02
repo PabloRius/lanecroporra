@@ -11,8 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { auth } from "@/lib/firebase/clientApp";
-import { getUserById, getUserStats } from "@/lib/firestore/users";
-import { UserDoc, UserStats } from "@/models/User";
+import { getUserStats } from "@/lib/firestore/users";
+import { isGlobalAdmin, UserStats } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
 import { signOut } from "firebase/auth";
 import {
@@ -33,8 +33,7 @@ import { useEffect, useState } from "react";
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { currentUser, loading } = useAuth();
-  const [user, setUser] = useState<UserDoc | undefined | null>(undefined);
+  const { currentUser, userDoc: user, loading } = useAuth();
   const [userStats, setUserStats] = useState<UserStats | undefined | null>(
     undefined
   );
@@ -46,27 +45,16 @@ export default function ProfilePage() {
   }, [currentUser, loading, router]);
 
   useEffect(() => {
-    if (currentUser && !loading) {
-      const fetchUser = async () => {
-        try {
-          const userData = await getUserById(currentUser.uid);
-          if (!userData) {
-            setUser(null);
-            return;
-          }
-          setUser(userData);
-          const stats = await getUserStats(userData.uid);
-          setUserStats(stats || null);
-        } catch (error) {
-          console.error("Error fetching profile:", error);
-          setUser(null);
-        }
-      };
-      fetchUser();
-    }
+    if (!currentUser || loading) return;
+    getUserStats(currentUser.uid)
+      .then((stats) => setUserStats(stats ?? null))
+      .catch((error) => {
+        console.error("Error fetching profile:", error);
+        setUserStats(null);
+      });
   }, [currentUser, loading]);
 
-  if (loading || (currentUser && user === undefined)) {
+  if (loading) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">
@@ -79,7 +67,7 @@ export default function ProfilePage() {
     );
   }
 
-  if (!currentUser || !user) return;
+  if (!currentUser || !user) return null;
 
   return (
     <div className="min-h-screen max-w-screen bg-slate-50/50 dark:bg-background pb-12">
@@ -100,7 +88,7 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
-            {user.role === "admin" && (
+            {isGlobalAdmin(user) && (
               <Badge className="bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 transition-colors">
                 <ShieldCheck className="w-3 h-3 mr-1" /> Admin
               </Badge>

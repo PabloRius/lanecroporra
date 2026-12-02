@@ -1,122 +1,351 @@
 rules_version = '2';
 
+// Modelo de datos (ver README):
+//   users/{uid}                          datos privados (email, rol, tier...)
+//   profiles/{uid}                       datos públicos (displayName, photoURL)
+//   groups/{groupId}                     datos del grupo
+//   groups/{groupId}/members/{uid}       rol, puntos y nº de apuestas
+//   groups/{groupId}/lists/{uid}         la lista de apuestas (oculta en draft)
+//   invites/{inviteId}                   invitación + vista previa pública
+//   review-record/{wikidataId}           famosos rastreados globalmente
+//   review-record/{wikidataId}/lists/{uid_groupId}
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // User documents
+    // ---------- Helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function invitePath(i) {
+      return /databases/$(database)/documents/invites/$(i);
+    }
+
+    function userPath(u) {
+      return /databases/$(database)/documents/users/$(u);
+    }
+
+    function groupPath(g) {
+      return /databases/$(database)/documents/groups/$(g);
+    }
+
+    function memberPath(g, u) {
+      return /databases/$(database)/documents/groups/$(g)/members/$(u);
+    }
+
+    function isGlobalAdmin() {
+      return signedIn()
+        && exists(userPath(uid()))
+        && get(userPath(uid())).data.get("role", "user") in ["admin", "creator"];
+    }
+
+    function groupData(g) {
+      return get(groupPath(g)).data;
+    }
+
+    function isMember(g) {
+      return signedIn() && exists(memberPath(g, uid()));
+    }
+
+    function isGroupAdmin(g) {
+      return isMember(g) && get(memberPath(g, uid())).data.role == "admin";
+    }
+
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function tierLimit(tier) {
+      return tier == "pro" ? 10 : 1;
+    }
+
+    // ---------- Users (privado) ----------
     match /users/{userId} {
-      allow write: if request.auth != null && request.auth.uid == userId;
-      
-      allow read: if request.auth != null
-    }
+      allow get: if signedIn() && (uid() == userId || isGlobalAdmin());
+      allow list: if isGlobalAdmin();
 
-    // Groups main collection (holds subcollections)
-    match /groups/{groupId} {
-    
-      // Root-level
-      allow create: if request.auth != null
-        && request.resource.data.creatorId == request.auth.uid
+      allow create: if signedIn()
+        && uid() == userId
+        && request.resource.data.keys().hasOnly([
+          "uid", "email", "photoURL", "displayName", "createdAt", "groups",
+          "role", "status", "tier", "createdGroupsCount"
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.role == "user"
+        && request.resource.data.status == "active"
+        && request.resource.data.tier == "free"
+        && request.resource.data.groups is list
+        && request.resource.data.get("createdGroupsCount", 0) == 0;
 
-      allow delete: if request.auth != null
-        && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"; 
-
-      // PUBLIC subcollection
-      match /public/{docId} {
-        allow create: if request.auth != null
-          && request.resource.data.creatorId == request.auth.uid
-
-        allow delete: if request.auth != null
-          && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"; 
-
-        allow read: if request.auth != null;
-        
-        allow update: if request.auth != null
-          && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"
-      }
-
-      // PRIVATE subcollection
-      match /private/{docId} {
-        allow create: if request.auth != null
-          && get(/databases/$(database)/documents/groups/$(groupId)/public/data).data.creatorId == request.auth.uid;
-
-        allow delete: if request.auth != null
-          && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"; 
-
-        allow read: if request.auth != null
-          && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
-
-        allow update: if request.auth != null
-          && (
-            get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"
-
-            || (
-              request.resource.data.diff(resource.data).changedKeys().hasOnly(["activityLog"])
-              && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid))
-            )
-          );
-
-      }
-
-      // MEMBERS subcollection
-      match /members/{memberId} {
-        allow read: if request.auth != null
-          && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
-
-        allow update: if request.auth != null
-          && request.auth.uid == memberId
-
-        allow update: if request.auth != null
-          && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin";
-
-        allow create: if request.auth != null
-          && request.auth.uid == memberId
-          && (
-            get(/databases/$(database)/documents/groups/$(groupId)/public/data).data.creatorId == request.auth.uid
-            ||
-            (request.resource.data.inviteId is string
-              && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteId)))
-          );
-          
-
-        allow delete: if request.auth != null
-          && (
-            request.auth.uid == memberId
-            ||
-            get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == "admin"
+      // El propio usuario solo puede tocar campos "inocuos".
+      // createdGroupsCount: +1 al crear un grupo (lo exige la regla de groups),
+      // -1 solo si en la misma escritura borra un grupo suyo.
+      allow update: if signedIn()
+        && uid() == userId
+        && changed().hasOnly([
+          "displayName", "photoURL", "email", "groups",
+          "createdGroupsCount", "lastDeletedGroupId"
+        ])
+        && request.resource.data.groups is list
+        && (
+          !changed().hasAny(["createdGroupsCount", "lastDeletedGroupId"])
+          || (
+            request.resource.data.createdGroupsCount
+              == resource.data.get("createdGroupsCount", 0) + 1
+            && !changed().hasAny(["lastDeletedGroupId"])
           )
+          || (
+            request.resource.data.createdGroupsCount
+              == resource.data.get("createdGroupsCount", 0) - 1
+            && request.resource.data.lastDeletedGroupId is string
+            && request.resource.data.lastDeletedGroupId
+              != resource.data.get("lastDeletedGroupId", "")
+            && exists(groupPath(request.resource.data.lastDeletedGroupId))
+            && groupData(request.resource.data.lastDeletedGroupId).creatorId == uid()
+            && !existsAfter(groupPath(request.resource.data.lastDeletedGroupId))
+          )
+        );
+
+      // Los admins globales gestionan rol, tier, estado, etc.
+      allow update: if isGlobalAdmin();
+      allow delete: if false;
+    }
+
+    // ---------- Perfiles públicos ----------
+    match /profiles/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && uid() == userId
+        && request.resource.data.keys().hasOnly(["displayName", "photoURL"])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 60;
+      allow delete: if false;
+    }
+
+    // ---------- Grupos ----------
+    match /groups/{groupId} {
+      // Cualquier usuario logueado puede ver los datos básicos de un grupo
+      // (necesario para la página de invitación). Las listas van aparte.
+      allow get: if signedIn();
+      allow list: if isGlobalAdmin();
+
+      allow create: if signedIn()
+        && request.resource.data.creatorId == uid()
+        && request.resource.data.id == groupId
+        && request.resource.data.status == "draft"
+        && request.resource.data.keys().hasOnly([
+          "id", "name", "description", "status", "deadline", "creatorId",
+          "createdAt", "settings", "activityLog"
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 500
+        && request.resource.data.deadline is timestamp
+        && request.resource.data.settings.keys().hasOnly(["maxBets"])
+        && request.resource.data.settings.maxBets is int
+        && request.resource.data.settings.maxBets >= 1
+        && request.resource.data.settings.maxBets <= 100
+        && request.resource.data.activityLog is list
+        && request.resource.data.activityLog.size() <= 5
+        // El creador entra como admin en la misma escritura
+        && getAfter(memberPath(groupId, uid())).data.role == "admin"
+        // Límite de grupos por tier (los admins globales no tienen límite)
+        && (
+          isGlobalAdmin()
+          || (
+            get(userPath(uid())).data.get("createdGroupsCount", 0)
+              < tierLimit(get(userPath(uid())).data.get("tier", "free"))
+            && getAfter(userPath(uid())).data.createdGroupsCount
+              == get(userPath(uid())).data.get("createdGroupsCount", 0) + 1
+          )
+        );
+
+      // Admins del grupo: editar ajustes y avanzar el estado del juego
+      allow update: if isGroupAdmin(groupId)
+        && changed().hasOnly([
+          "name", "description", "deadline", "settings", "status",
+          "inviteLink", "activityLog", "closedAt", "finishedAt", "winnerIds"
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.description.size() <= 500
+        && request.resource.data.settings.maxBets is int
+        && request.resource.data.settings.maxBets >= 1
+        && request.resource.data.settings.maxBets <= 100
+        && (
+          request.resource.data.status == resource.data.status
+          || (resource.data.status == "draft" && request.resource.data.status == "activo")
+          || (resource.data.status == "activo" && request.resource.data.status == "finalizado")
+          || (resource.data.status == "finalizado" && request.resource.data.status == "activo")
+        );
+
+      // Quien se une con invitación solo puede añadir una entrada al log
+      allow update: if signedIn()
+        && !exists(memberPath(groupId, uid()))
+        && existsAfter(memberPath(groupId, uid()))
+        && changed().hasOnly(["activityLog"])
+        && request.resource.data.activityLog.size() == resource.data.activityLog.size() + 1;
+
+      allow update: if isGlobalAdmin();
+
+      allow delete: if signedIn()
+        && (resource.data.creatorId == uid() || isGlobalAdmin());
+
+      // ----- Miembros -----
+      match /members/{memberId} {
+        allow read: if isMember(groupId) || isGlobalAdmin();
+        // Poder comprobar si eres miembro aunque no lo seas
+        allow get: if signedIn() && memberId == uid();
+
+        // a) El creador se añade como admin al crear el grupo
+        allow create: if signedIn()
+          && memberId == uid()
+          && !exists(groupPath(groupId))
+          && getAfter(groupPath(groupId)).data.creatorId == uid()
+          && request.resource.data.keys().hasOnly(["role", "joinedAt", "points", "betCount"])
+          && request.resource.data.role == "admin"
+          && request.resource.data.points == 0
+          && request.resource.data.betCount == 0;
+
+        // b) Cualquier otro entra como "member" con la invitación vigente del grupo
+        allow create: if signedIn()
+          && memberId == uid()
+          && request.resource.data.keys().hasOnly(["role", "joinedAt", "points", "betCount", "inviteId"])
+          && request.resource.data.role == "member"
+          && request.resource.data.points == 0
+          && request.resource.data.betCount == 0
+          && request.resource.data.inviteId is string
+          && exists(invitePath(request.resource.data.inviteId))
+          && get(invitePath(request.resource.data.inviteId)).data.groupId == groupId
+          && groupData(groupId).get("inviteLink", "") == request.resource.data.inviteId
+          && groupData(groupId).status == "draft";
+
+        // El propio miembro solo puede actualizar cuántas apuestas lleva
+        allow update: if signedIn()
+          && memberId == uid()
+          && changed().hasOnly(["betCount"])
+          && request.resource.data.betCount is int
+          && request.resource.data.betCount >= 0
+          && request.resource.data.betCount <= groupData(groupId).settings.maxBets
+          && groupData(groupId).status == "draft";
+
+        // Admin del grupo: roles y puntos. Nadie puede degradar al creador.
+        allow update: if isGroupAdmin(groupId)
+          && changed().hasOnly(["role", "points"])
+          && request.resource.data.role in ["admin", "member"]
+          && request.resource.data.points is int
+          && request.resource.data.points >= 0
+          && (memberId != groupData(groupId).creatorId || request.resource.data.role == "admin");
+
+        allow update: if isGlobalAdmin()
+          && changed().hasOnly(["role", "points"]);
+
+        allow delete: if signedIn()
+          && (
+            // salir del grupo (el creador solo al borrar el grupo)
+            (memberId == uid()
+              && (memberId != groupData(groupId).creatorId || !existsAfter(groupPath(groupId))))
+            // expulsar (no al creador) o borrar el grupo entero
+            || (isGroupAdmin(groupId)
+              && (memberId != groupData(groupId).creatorId || !existsAfter(groupPath(groupId))))
+            || isGlobalAdmin()
+          );
+      }
+
+      // ----- Listas (ocultas a los demás mientras el grupo está en draft) -----
+      match /lists/{memberId} {
+        allow get: if signedIn()
+          && (
+            memberId == uid()
+            || (isMember(groupId) && groupData(groupId).status != "draft")
+            || isGlobalAdmin()
+          );
+        allow list: if (isMember(groupId) && groupData(groupId).status != "draft")
+          || isGlobalAdmin();
+
+        // El dueño crea/edita su lista solo mientras el grupo está en draft
+        allow create, update: if signedIn()
+          && memberId == uid()
+          && isMember(groupId)
+          && groupData(groupId).status == "draft"
+          && request.resource.data.keys().hasOnly(["bets", "updatedAt"])
+          && request.resource.data.bets is list
+          && request.resource.data.bets.size() <= groupData(groupId).settings.maxBets;
+
+        // Admins (del grupo o globales) solo cambian estados, no el tamaño
+        allow update: if (isGroupAdmin(groupId) || isGlobalAdmin())
+          && changed().hasOnly(["bets", "updatedAt"])
+          && request.resource.data.bets is list
+          && request.resource.data.bets.size() == resource.data.bets.size();
+
+        allow delete: if signedIn()
+          && (memberId == uid() || isGroupAdmin(groupId) || isGlobalAdmin());
       }
     }
 
-    // Invite documents
+    // ---------- Invitaciones ----------
     match /invites/{inviteId} {
-      allow read: if request.auth != null;
+      // El ID es el secreto; la vista previa (nombre/descr.) es pública
+      // para que funcionen los metadatos del enlace al compartirlo.
+      allow get: if true;
+      allow list: if isGlobalAdmin();
 
-      allow create: if request.auth != null
-        && get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(request.auth.uid)).data.role == "admin";
+      allow create: if signedIn()
+        && isGroupAdmin(request.resource.data.groupId)
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.keys().hasOnly([
+          "groupId", "createdBy", "createdAt", "groupName", "groupDescription"
+        ]);
 
-      allow delete: if request.auth != null
-        && get(
-      /databases/$(database)/documents/groups/$(resource.data.groupId)/members/$(request.auth.uid)
-    ).data.role == "admin";
-        
+      allow update: if signedIn()
+        && isGroupAdmin(resource.data.groupId)
+        && changed().hasOnly(["groupName", "groupDescription"]);
+
+      allow delete: if signedIn()
+        && (isGroupAdmin(resource.data.groupId) || isGlobalAdmin());
     }
 
-    // Review Record
-    match /review-record/{name} {
-        allow read: if request.auth != null;
-        allow create: if request.auth != null
-          && !exists(/databases/$(database)/documents/review-record/$(name))
-          && request.resource.data.keys().hasOnly(["createdAt", "status"])
-          && request.resource.data.status == "alive";
-        allow update, delete: if false;
-      
+    // ---------- Registro global de famosos ----------
+    match /review-record/{wikidataId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(["createdAt", "status"])
+        && request.resource.data.status == "alive";
+
+      allow update: if isGlobalAdmin();
+      allow delete: if false;
 
       match /lists/{listId} {
-        allow create: if request.auth != null
-          && request.resource.data.userId == request.auth.uid;
-        allow delete: if request.auth != null
-          && resource.data.userId == request.auth.uid;
-        allow read : if request.auth != null
+        allow get: if signedIn() && (resource.data.userId == uid() || isGlobalAdmin());
+        allow list: if isGlobalAdmin();
+
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(["userId", "groupId"])
+          && request.resource.data.userId == uid()
+          && listId == uid() + "_" + request.resource.data.groupId
+          && isMember(request.resource.data.groupId);
+
+        // Re-escribir la misma entrada (idempotente) no cambia nada
+        allow update: if signedIn()
+          && resource.data.userId == uid()
+          && request.resource.data == resource.data;
+
+        allow delete: if signedIn()
+          && (
+            resource.data.userId == uid()
+            || isGroupAdmin(resource.data.groupId)
+            || isGlobalAdmin()
+          );
       }
     }
   }

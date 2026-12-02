@@ -34,13 +34,16 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { getGroupById, leaveGroup } from "@/lib/firestore/groups";
-import { getUserById, resolveUserId } from "@/lib/firestore/users";
-import { timeAgo } from "@/lib/time-ago";
-import { getTimeLeft } from "@/lib/time-left";
+import { formatDate, getTimeLeft, timeAgo, toDate } from "@/lib/dates";
+import {
+  getGroupById,
+  leaveGroup,
+  subscribeToGroupChanges,
+} from "@/lib/firestore/groups";
+import { resolveUserId } from "@/lib/firestore/users";
+import { betScores, gameStart } from "@/lib/scoring";
 import { BetDoc } from "@/models/Bet";
 import { GroupDoc } from "@/models/Group";
-import { UserDoc } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
 import {
@@ -58,17 +61,18 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { redirect, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { use, useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 export default function GroupPage({
   params,
 }: {
   params: Promise<{ groupId: string }>;
 }) {
+  const { groupId } = use(params);
   const router = useRouter();
-  const { currentUser, loading } = useAuth();
-  const [user, setUser] = useState<UserDoc | undefined | null>(undefined);
+  const { currentUser, userDoc: user, loading } = useAuth();
 
   const [group, setGroup] = useState<GroupDoc | undefined | null>(undefined);
   const [showGroupManagement, setShowGroupManagement] = useState(false);
@@ -76,28 +80,40 @@ export default function GroupPage({
   const [timeLeft, setTimeLeft] = useState<{
     months: number;
     days: number;
+    hours: number;
     expired: boolean;
   } | null>(null);
 
-  const { setOpen } = useSidebar();
+  const { setOpen, reloadGroups } = useSidebar();
 
   const [showMemberListModal, setShowMemberListModal] = useState(false);
   const [selectedMemberList, setSelectedMemberList] = useState<{
     name: string;
     list: BetDoc[];
+    hidden: boolean;
   } | null>(null);
 
   const fetchGroupData = useCallback(async () => {
-    const { groupId } = await params;
-    if (groupId && currentUser) {
-      const fetchedGroup = await getGroupById(groupId, currentUser?.uid);
+    if (!currentUser) return;
+    try {
+      const fetchedGroup = await getGroupById(groupId, currentUser.uid);
       setGroup(fetchedGroup);
+    } catch (err) {
+      console.error(err);
+      setGroup(null);
     }
-  }, [params, currentUser]);
+  }, [groupId, currentUser]);
 
   useEffect(() => {
     fetchGroupData();
   }, [fetchGroupData]);
+
+  // Tiempo real: si alguien suma puntos o cambia el estado, se recarga solo
+  const isMemberOfGroup = !!group?.members;
+  useEffect(() => {
+    if (!isMemberOfGroup) return;
+    return subscribeToGroupChanges(groupId, fetchGroupData);
+  }, [groupId, isMemberOfGroup, fetchGroupData]);
 
   useEffect(() => {
     if (group) {
@@ -106,38 +122,28 @@ export default function GroupPage({
       };
 
       updateCountdown();
-      const interval = setInterval(updateCountdown, 3600000);
+      const interval = setInterval(updateCountdown, 60_000);
 
       return () => clearInterval(interval);
     }
   }, [group]);
 
   useEffect(() => {
-    if (currentUser && !loading) {
-      const fetchUser = async () => {
-        const userData = await getUserById(currentUser.uid);
-        if (!userData) {
-          console.error("User not found");
-          setUser(null);
-          return;
-        }
-        setUser(userData);
-      };
-      fetchUser();
+    // Grupo inexistente o ya no eres miembro
+    if (group === null || (group && !group.members)) {
+      router.push("/dashboard");
     }
-  }, [currentUser, loading]);
-
-  useEffect(() => {
-    console.log(group);
-    if (group === null) router.push("/dashboard");
   }, [group, router]);
 
   const handleViewMemberList = async (playerUid: string) => {
-    if (!group || !group.members) return;
-    const memberName = await resolveUserId(playerUid);
-    const memberList = group.members[playerUid].list.bets;
-    if (!memberList || !memberName) return;
-    setSelectedMemberList({ name: memberName, list: memberList });
+    const member = group?.members?.[playerUid];
+    if (!member) return;
+    const memberName = (await resolveUserId(playerUid)) ?? "Jugador";
+    setSelectedMemberList({
+      name: memberName,
+      list: member.list.bets,
+      hidden: !!member.listHidden,
+    });
     setShowMemberListModal(true);
   };
 
@@ -149,15 +155,19 @@ export default function GroupPage({
     setIsLeaving(true);
     try {
       await leaveGroup(user.uid, group.id);
+      await reloadGroups();
       router.push("/dashboard");
     } catch (error) {
       console.error(error);
+      toast.error(
+        error instanceof Error ? error.message : "No se pudo abandonar el grupo"
+      );
     } finally {
       setIsLeaving(false);
     }
   };
 
-  if (loading || user === undefined || group === undefined) {
+  if (loading || group === undefined) {
     return (
       <div className="flex flex-1 w-full h-full items-center justify-center">
         <Loader2 className="animate-spin" />
@@ -165,17 +175,20 @@ export default function GroupPage({
     );
   }
 
-  if (user === null) {
-    redirect("/login");
+  if (!user || !group || !group.members || !group.members[user.uid]) {
+    return null;
   }
 
-  if (!group || !group.members) {
-    return;
-  }
-
-  const isAdmin = group?.members
-    ? group?.members[user.uid].role === "admin"
-    : false;
+  const me = group.members[user.uid];
+  const isAdmin = me.role === "admin";
+  const start = gameStart(group);
+  const submittedLists = Object.values(group.members).filter(
+    (m) => m.betCount > 0
+  ).length;
+  const memberCount = Object.keys(group.members).length;
+  const ranking = Object.entries(group.members).sort(
+    ([, a], [, b]) => b.points - a.points
+  );
 
   return (
     <div className="flex flex-1 max-w-screen h-{dvh} bg-background relative">
@@ -232,7 +245,7 @@ export default function GroupPage({
                     {/* 1. ESTADO: EN TIEMPO (Draft y con tiempo restante) */}
                     {timeLeft &&
                       !timeLeft.expired &&
-                      group.status !== "activo" && (
+                      group.status === "draft" && (
                         <>
                           <Calendar className="w-3.5 h-3.5 text-muted-foreground mb-1" />
                           <p className="text-xs font-bold">
@@ -270,6 +283,15 @@ export default function GroupPage({
                         </p>
                       </>
                     )}
+                    {group.status === "finalizado" && (
+                      <>
+                        <Trophy className="w-3.5 h-3.5 text-yellow-500 mb-1" />
+                        <p className="text-xs font-bold">Finalizado</p>
+                        <p className="text-[9px] leading-tight text-muted-foreground px-1">
+                          Temporada terminada
+                        </p>
+                      </>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -279,12 +301,7 @@ export default function GroupPage({
                   <div className="flex flex-col items-center">
                     <Trophy className="w-3 h-3 text-muted-foreground mb-1" />
                     <p className="text-xs font-medium">
-                      {
-                        Object.values(group.members || {}).filter(
-                          (member) => Object.keys(member.list.bets).length > 0
-                        ).length
-                      }
-                      /{Object.keys(group.members!).length}
+                      {submittedLists}/{memberCount}
                     </p>
                     <p className="text-[10px] text-muted-foreground">listas</p>
                   </div>
@@ -354,7 +371,7 @@ export default function GroupPage({
                     <div>
                       {timeLeft &&
                         !timeLeft.expired &&
-                        group.status !== "activo" && (
+                        group.status === "draft" && (
                           <>
                             <p className="text-sm font-bold">
                               {timeLeft.months > 0 && `${timeLeft.months}m `}
@@ -385,6 +402,16 @@ export default function GroupPage({
                           </p>
                         </>
                       )}
+                      {group.status === "finalizado" && (
+                        <>
+                          <p className="text-sm font-bold">Finalizado</p>
+                          <p className="text-xs leading-tight text-muted-foreground">
+                            Temporada terminada
+                            {group.finishedAt &&
+                              ` el ${formatDate(group.finishedAt)}`}
+                          </p>
+                        </>
+                      )}
                     </div>
                   </div>
                 </CardContent>
@@ -396,12 +423,7 @@ export default function GroupPage({
                     <Trophy className="w-4 h-4 text-muted-foreground" />
                     <div>
                       <p className="text-sm font-medium">
-                        {
-                          Object.values(group.members || {}).filter(
-                            (member) => Object.keys(member.list.bets).length > 0
-                          ).length
-                        }
-                        /{Object.keys(group.members!).length} Listas
+                        {submittedLists}/{memberCount} Listas
                       </p>
                       <p className="text-xs text-muted-foreground">Enviadas</p>
                     </div>
@@ -425,8 +447,8 @@ export default function GroupPage({
                         {group.status === "draft"
                           ? "Editar Lista"
                           : "Ver Lista"}
-                        {/* Warning if any deceased before deadline */}
-                        {group.members![user.uid].list.bets.some(
+                        {/* Aviso si alguien murió antes del cierre */}
+                        {me.list.bets.some(
                           (p) => p.status === "deceased"
                         ) &&
                           group.status === "draft" && (
@@ -440,14 +462,15 @@ export default function GroupPage({
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="overflow-y-auto max-h-[55vh]">
-                  {group.members![user.uid] &&
-                  Object.keys(group.members![user.uid].list.bets).length > 0 ? (
+                  {me.list.bets.length > 0 ? (
                     <div className="space-y-3 max-w-full">
-                      {group.members![user.uid].list.bets.map(
+                      {me.list.bets.map(
                         (person, index) => {
                           // Lógica de iconos de estado
                           const isDeceased = person.status === "deceased";
-                          const isGroupActive = group.status === "activo";
+                          const scores =
+                            group.status !== "draft" && betScores(person, start);
+                          const isDraft = group.status === "draft";
 
                           return (
                             <div
@@ -469,7 +492,7 @@ export default function GroupPage({
                                   {/* Visualización de estados */}
                                   {isDeceased && (
                                     <>
-                                      {isGroupActive ? (
+                                      {scores ? (
                                         // Caso: Grupo activo (Punto conseguido)
                                         <div className="flex items-center gap-1 text-green-600 dark:text-green-500">
                                           <span className="text-[10px] font-bold hidden sm:inline">
@@ -482,18 +505,24 @@ export default function GroupPage({
                                         <TooltipProvider>
                                           <Tooltip>
                                             <TooltipTrigger asChild>
-                                              <div className="flex items-center gap-1 text-red-600">
+                                              <div
+                                                className={`flex items-center gap-1 ${
+                                                  isDraft
+                                                    ? "text-red-600"
+                                                    : "text-muted-foreground"
+                                                }`}
+                                              >
                                                 <span className="text-[10px] font-bold hidden sm:inline">
-                                                  INVÁLIDO
+                                                  {isDraft ? "INVÁLIDO" : "NO PUNTÚA"}
                                                 </span>
                                                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                                               </div>
                                             </TooltipTrigger>
                                             <TooltipContent>
                                               <p className="text-xs">
-                                                Esta persona ya ha fallecido.
-                                                Debes cambiarla antes del
-                                                inicio.
+                                                {isDraft
+                                                  ? "Esta persona ya ha fallecido. Debes cambiarla antes del cierre."
+                                                  : "Falleció antes de cerrar las listas: no puntúa."}
                                               </p>
                                             </TooltipContent>
                                           </Tooltip>
@@ -507,7 +536,7 @@ export default function GroupPage({
                                   <span className="capitalize">
                                     {person.snippet} •{" "}
                                   </span>
-                                  {person.age !== null
+                                  {person.age != null
                                     ? `${person.age} años`
                                     : "Edad desconocida"}
                                 </p>
@@ -524,7 +553,9 @@ export default function GroupPage({
                         Aún no has creado tu lista
                       </p>
                       <p className="text-xs lg:text-sm">
-                        Tienes hasta el 31 de diciembre
+                        {group.status === "draft"
+                          ? `Tienes hasta el ${formatDate(group.deadline)}`
+                          : "Las listas ya están cerradas"}
                       </p>
                     </div>
                   )}
@@ -535,7 +566,9 @@ export default function GroupPage({
               <Card>
                 <CardHeader>
                   <CardTitle className="text-lg lg:text-xl">
-                    Clasificación Actual
+                    {group.status === "finalizado"
+                      ? "Clasificación Final"
+                      : "Clasificación Actual"}
                   </CardTitle>
                   <CardDescription>
                     Puntuación de todos los miembros del grupo
@@ -543,22 +576,22 @@ export default function GroupPage({
                 </CardHeader>
                 <CardContent className="overflow-y-scroll max-h-[35vh]">
                   <div className="space-y-3 lg:space-y-4">
-                    {group.members &&
-                      Object.entries(group.members).map(
-                        ([playerUid, playerData], index) => {
-                          if (!currentUser) return null;
-                          return (
-                            <LeaderBoardCard
-                              key={index}
-                              index={index + 1}
-                              currentUser={currentUser}
-                              onClick={handleViewMemberList}
-                              playerUid={playerUid}
-                              playerData={playerData}
-                            />
-                          );
+                    {ranking.map(([playerUid, playerData]) => (
+                      <LeaderBoardCard
+                        key={playerUid}
+                        // Empates comparten posición
+                        index={
+                          ranking.findIndex(
+                            ([, p]) => p.points === playerData.points
+                          ) + 1
                         }
-                      )}
+                        isMe={playerUid === user.uid}
+                        isWinner={!!group.winnerIds?.includes(playerUid)}
+                        onClick={handleViewMemberList}
+                        playerUid={playerUid}
+                        playerData={playerData}
+                      />
+                    ))}
 
                     {/* Total Points */}
                     {group.members && (
@@ -575,8 +608,7 @@ export default function GroupPage({
                           <div className="text-right">
                             <p className="font-semibold text-sm lg:text-base">
                               {Object.values(group.members || {}).reduce(
-                                (sum, member) =>
-                                  sum + (member.list?.points || 0),
+                                (sum, member) => sum + (member.points || 0),
                                 0
                               )}{" "}
                               pts
@@ -598,7 +630,7 @@ export default function GroupPage({
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3 text-sm max-h-80 overflow-y-auto">
-                    {group?.activityLog
+                    {group.activityLog
                       .slice()
                       .reverse()
                       .map((log, index) => (
@@ -608,7 +640,7 @@ export default function GroupPage({
                         >
                           <span>{log.message}</span>
                           <span className="text-muted-foreground text-xs sm:text-sm">
-                            {timeAgo(log.timestamp.toDate())}
+                            {timeAgo(toDate(log.timestamp) ?? new Date())}
                           </span>
                         </div>
                       ))}
@@ -638,19 +670,28 @@ export default function GroupPage({
               Lista de {selectedMemberList?.name}
             </DialogTitle>
             <DialogDescription>
-              {selectedMemberList?.list.length === 0
+              {selectedMemberList?.hidden
+                ? "Las listas son secretas hasta que se cierren"
+                : selectedMemberList?.list.length === 0
                 ? "Este miembro aún no ha enviado su lista"
                 : `${selectedMemberList?.list.length} personas en la lista`}
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex-1 overflow-y-auto py-4">
-            {selectedMemberList?.list.length === 0 ? (
+            {selectedMemberList?.hidden ||
+            selectedMemberList?.list.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground">
                 <EyeOff className="w-12 h-12 mx-auto mb-4 opacity-50" />
-                <p className="text-sm">No hay lista disponible</p>
+                <p className="text-sm">
+                  {selectedMemberList?.hidden
+                    ? "Lista oculta"
+                    : "No hay lista disponible"}
+                </p>
                 <p className="text-xs mt-1">
-                  Este miembro aún no ha enviado su lista
+                  {selectedMemberList?.hidden
+                    ? "Podrás verla cuando el administrador cierre las listas"
+                    : "Este miembro aún no ha enviado su lista"}
                 </p>
               </div>
             ) : (
@@ -669,7 +710,7 @@ export default function GroupPage({
                       </p>
                       <p className="text-xs text-muted-foreground truncate">
                         <span className="capitalize">{person.snippet} • </span>
-                        {person.age !== null
+                        {person.age != null
                           ? `${person.age} años`
                           : "Edad desconocida"}{" "}
                         •{" "}

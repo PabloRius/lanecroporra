@@ -1,31 +1,17 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { getUserById } from "@/lib/firestore/users";
-import { UserDoc } from "@/models/User";
+import { isGlobalAdmin } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
 import { Menu, ShieldUser, User as UserIcon, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ModeToggle } from "./mode-toggle";
 
 export function FloatingMenu() {
   const [isExpanded, setIsExpanded] = useState(false);
-  const { currentUser, loading } = useAuth();
-  const [user, setUser] = useState<UserDoc | undefined | null>(undefined);
-
-  useEffect(() => {
-    if (currentUser && !loading) {
-      const fetchUser = async () => {
-        const userData = await getUserById(currentUser.uid);
-        if (userData) setUser(userData);
-      };
-      fetchUser();
-    }
-  }, [currentUser, loading]);
-
-  // Corrección en la lógica de admin
-  const isAdmin = user?.role === "admin" || user?.role === "creator";
+  const { userDoc: user } = useAuth();
+  const isAdmin = isGlobalAdmin(user);
 
   return (
     <div className="fixed bottom-6 right-6 z-50">
@@ -52,7 +38,7 @@ export function FloatingMenu() {
 
           {/* Profile button */}
           {user && (
-            <Link href={currentUser ? "/profile" : "/login"}>
+            <Link href="/profile">
               <Button
                 size="icon"
                 variant="outline"

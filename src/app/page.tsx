@@ -17,7 +17,17 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+// Regenerar a diario para que el año de la edición no se quede viejo
+export const revalidate = 86400;
+
+/** En diciembre ya se juega la edición del año siguiente. */
+function currentEdition() {
+  const now = new Date();
+  return now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
+}
+
 export default function Home() {
+  const edition = currentEdition();
   return (
     <div className="min-h-screen bg-slate-50/50 dark:bg-slate-950">
       <Header />
@@ -30,7 +40,7 @@ export default function Home() {
             className="py-1 px-4 border-primary/20 bg-primary/5 text-primary animate-pulse"
           >
             <Sparkles className="w-3 h-3 mr-2" />
-            Edición 2026 ya disponible
+            Edición {edition} ya disponible
           </Badge>
           <h1 className="text-4xl md:text-6xl font-black tracking-tight font-serif lg:leading-[1.1]">
             La Necroporra <br />
@@ -242,7 +252,7 @@ export default function Home() {
             </div>
           </div>
           <div className="mt-8 pt-8 w-full border-t text-center text-xs text-muted-foreground uppercase tracking-widest">
-            © 2026 Necroporra Project • Todos los derechos reservados
+            © {new Date().getFullYear()} Necroporra Project • Todos los derechos reservados
           </div>
         </div>
       </footer>

@@ -1,8 +1,6 @@
-import { getUserById } from "@/lib/firestore/users";
+import { getProfile } from "@/lib/firestore/users";
 import { MemberDoc } from "@/models/Group";
-import { UserDoc } from "@/models/User";
-import { User } from "firebase/auth";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 
@@ -10,59 +8,65 @@ export function LeaderBoardCard({
   playerUid,
   playerData,
   index,
-  currentUser,
+  isMe,
+  isWinner,
   onClick,
 }: {
   playerUid: string;
   playerData: MemberDoc;
   index: number;
-  currentUser: User;
+  isMe: boolean;
+  isWinner?: boolean;
   onClick(userId: string): void;
 }) {
-  const [userDoc, setUserDoc] = useState<UserDoc | null>(null);
+  const [name, setName] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    async function fetchUser() {
-      const user = await getUserById(playerUid);
-      if (user) setUserDoc(user);
-    }
-    fetchUser();
+    let cancelled = false;
+    getProfile(playerUid).then((p) => {
+      if (!cancelled) setName(p?.displayName ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [playerUid]);
 
-  if (!userDoc) return "Usuario desconocido";
+  const hasList = playerData.betCount > 0 || playerData.list.bets.length > 0;
+
   return (
     <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
       <div className="flex items-center gap-3 flex-1 min-w-0">
         <div className="w-7 h-7 lg:w-8 lg:h-8 rounded-full bg-primary/10 flex items-center justify-center text-sm font-bold flex-shrink-0">
-          {index}
+          {isWinner ? <Trophy className="w-4 h-4 text-yellow-500" /> : index}
         </div>
         <span
           className={`text-sm lg:text-base truncate ${
-            userDoc.displayName === currentUser?.displayName
-              ? "font-semibold"
-              : ""
+            isMe ? "font-semibold" : ""
           }`}
         >
-          {userDoc.displayName === currentUser?.displayName
+          {isMe
             ? "Tú"
-            : userDoc.displayName}
+            : name === undefined
+            ? "…"
+            : name ?? "Usuario desconocido"}
         </span>
       </div>
       <div className="flex items-center gap-2 lg:gap-3 flex-shrink-0">
         <div className="text-right">
           <p className="font-semibold text-sm lg:text-base">
-            {playerData.list.points} pts
+            {playerData.points} {playerData.points === 1 ? "pt" : "pts"}
           </p>
         </div>
-        {userDoc.displayName !== currentUser?.displayName && (
+        {!isMe && (
           <Button
             variant="ghost"
             size="sm"
             className="h-8 w-8 p-0 hover:bg-muted"
             onClick={() => onClick(playerUid)}
-            disabled={!playerData.list.bets}
+            disabled={!hasList}
+            aria-label="Ver lista"
           >
-            {playerData.list.bets ? (
+            {hasList ? (
               <Eye className="w-4 h-4 text-muted-foreground hover:text-foreground" />
             ) : (
               <EyeOff className="w-4 h-4 text-muted-foreground/50" />

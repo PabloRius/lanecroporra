@@ -1,32 +1,52 @@
 "use client";
 
 import { auth } from "@/lib/firebase/clientApp";
-import { deleteCookie, setCookie } from "cookies-next";
-import { onIdTokenChanged, User } from "firebase/auth";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createUser, getUserById } from "@/lib/firestore/users";
+import { UserDoc } from "@/models/User";
+import { onAuthStateChanged, User } from "firebase/auth";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
 interface AuthContextValue {
   currentUser: User | null;
+  /** Documento privado users/{uid}; null si no hay sesión */
+  userDoc: UserDoc | null;
   loading: boolean;
+  reloadUserDoc: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   currentUser: null,
+  userDoc: null,
   loading: true,
+  reloadUserDoc: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [userDoc, setUserDoc] = useState<UserDoc | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onIdTokenChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setLoading(true);
       setCurrentUser(user);
       if (user) {
-        const token = await user.getIdToken();
-        setCookie("__session", token);
+        try {
+          // Crea users/{uid} la primera vez y sincroniza el perfil público
+          await createUser(user);
+          setUserDoc(await getUserById(user.uid));
+        } catch (err) {
+          console.error("Error cargando el usuario", err);
+          setUserDoc(null);
+        }
       } else {
-        deleteCookie("__session");
+        setUserDoc(null);
       }
       setLoading(false);
     });
@@ -34,8 +54,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, []);
 
+  const reloadUserDoc = useCallback(async () => {
+    if (!currentUser) return;
+    setUserDoc(await getUserById(currentUser.uid));
+  }, [currentUser]);
+
   return (
-    <AuthContext.Provider value={{ currentUser, loading }}>
+    <AuthContext.Provider
+      value={{ currentUser, userDoc, loading, reloadUserDoc }}
+    >
       {children}
     </AuthContext.Provider>
   );

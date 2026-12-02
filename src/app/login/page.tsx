@@ -6,8 +6,8 @@ import { useAuth } from "@/providers/auth-provider";
 import { ArrowLeft, Loader2 } from "lucide-react";
 
 import Link from "next/link";
-import { redirect, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
 
 export default function LoginPageWrapped() {
   return (
@@ -25,12 +25,19 @@ export default function LoginPageWrapped() {
 
 function LoginPage() {
   const { currentUser } = useAuth();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const returnUrl = searchParams.get("returnUrl");
 
-  if (currentUser) {
-    redirect(returnUrl || "/dashboard");
-  }
+  useEffect(() => {
+    if (!currentUser) return;
+    // Solo rutas internas: evita redirecciones abiertas a otros dominios
+    const safe =
+      returnUrl && returnUrl.startsWith("/") && !returnUrl.startsWith("//")
+        ? returnUrl
+        : "/dashboard";
+    router.replace(safe);
+  }, [currentUser, returnUrl, router]);
 
   return (
     <main className="container max-w-md mx-auto px-4 py-8 sm:px-6 lg:px-8">

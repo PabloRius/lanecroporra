@@ -28,22 +28,28 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { endOfLocalDay, toDateInputValue } from "@/lib/dates";
 import {
+  closeGroupLists,
   deleteGroup,
-  leaveGroup,
+  finalizeGroup,
+  kickMember,
   promoteToAdmin,
-  setNameStatusAcrossGroup,
+  recomputeGroupPoints,
+  setBetStatusAcrossGroup,
   updateGroup,
 } from "@/lib/firestore/groups";
 import { generateInvite } from "@/lib/firestore/invites";
-import { GroupDoc, UpdateGroupDoc } from "@/models/Group";
+import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
 import {
   Ban,
   Crown,
+  Flag,
   Link,
   ListChecks,
+  Lock,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -52,9 +58,17 @@ import {
   UserMinus,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { InviteCard } from "./invite-card";
 import { ResolveUserId } from "./resolve-user-id";
+
+type Tab = "invite" | "settings" | "members" | "game" | "lists" | "danger";
+
+function errorMessage(err: unknown, fallback: string) {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 export default function GroupManagementModal({
   isOpen,
@@ -69,81 +83,166 @@ export default function GroupManagementModal({
 }) {
   const { currentUser } = useAuth();
   const { reloadGroups } = useSidebar();
+  const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<
-    "invite" | "settings" | "members" | "danger" | "lists"
-  >("invite");
+  const [activeTab, setActiveTab] = useState<Tab>("invite");
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [memberToKick, setMemberToKick] = useState<string | null>(null);
+  const [gameAction, setGameAction] = useState<"close" | "finalize" | null>(
+    null
+  );
 
   const [groupName, setGroupName] = useState(group.name);
   const [groupDescription, setGroupDescription] = useState(group.description);
-  const [maxBets, setMaxBets] = useState(group!.settings.maxBets);
-  const [deadline, setDeadline] = useState(group.deadline);
-  const [saving, setSaving] = useState(false);
+  const [maxBets, setMaxBets] = useState(String(group.settings.maxBets));
+  const [deadline, setDeadline] = useState(toDateInputValue(group.deadline));
+  const [busy, setBusy] = useState(false);
 
-  if (!currentUser) {
-    return null;
-  }
+  const isCreator = currentUser?.uid === group.creatorId;
 
-  // === Actions ===
-  const handleGenerateNewInvite = async () => {
-    await generateInvite(group.id, currentUser!.uid);
-    reloadGroupData();
-  };
+  // Resumen de apuestas por famoso (por wikidataId, no por nombre)
+  const betSummary = useMemo(() => {
+    const summary = new Map<
+      string,
+      { name: string; total: number; deceased: number }
+    >();
+    for (const member of Object.values(group.members ?? {})) {
+      for (const bet of member.list.bets) {
+        const row = summary.get(bet.wikidataId) ?? {
+          name: bet.name,
+          total: 0,
+          deceased: 0,
+        };
+        row.total += 1;
+        if (bet.status === "deceased") row.deceased += 1;
+        summary.set(bet.wikidataId, row);
+      }
+    }
+    return Array.from(summary.entries())
+      .map(([wikidataId, row]) => ({ wikidataId, ...row }))
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  }, [group.members]);
 
-  const handleConfirmKickMember = (memberId: string) => {
-    leaveGroup(memberId, group.id);
-    setMemberToKick(null);
-    reloadGroupData();
-  };
+  if (!currentUser) return null;
 
-  const handleConfirmDeleteGroup = async () => {
-    await deleteGroup(group.id, currentUser.uid);
-    setDeleteDialogOpen(false);
-    reloadGroupData();
-    reloadGroups();
-    onClose();
-  };
-
-  const handleSaveChanges = async () => {
+  const run = async (
+    action: () => Promise<unknown>,
+    success: string,
+    failure: string
+  ) => {
+    setBusy(true);
     try {
-      setSaving(true);
-      const updatedGroup: UpdateGroupDoc = {
-        name: groupName,
-        description: groupDescription,
-        deadline: deadline,
-        settings: {
-          maxBets: maxBets,
-        },
-      };
-      await updateGroup(group.id, updatedGroup);
+      await action();
+      toast.success(success);
       reloadGroupData();
-    } catch (error) {
-      console.error("Error updating group: ", error);
+      return true;
+    } catch (err) {
+      console.error(err);
+      toast.error(errorMessage(err, failure));
+      return false;
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
-  // === Sidebar Tabs ===
-  const tabs = [
+  // === Actions ===
+  const handleGenerateNewInvite = () =>
+    run(
+      () => generateInvite(group.id, currentUser.uid),
+      "Nuevo enlace generado. El anterior ya no funciona.",
+      "No se pudo generar el enlace"
+    );
+
+  const handleConfirmKickMember = async (memberId: string) => {
+    setMemberToKick(null);
+    await run(
+      () => kickMember(group.id, memberId),
+      "Miembro expulsado",
+      "No se pudo expulsar al miembro"
+    );
+  };
+
+  const handleConfirmDeleteGroup = async () => {
+    setDeleteDialogOpen(false);
+    setBusy(true);
+    try {
+      await deleteGroup(group.id, currentUser.uid);
+      toast.success("Grupo eliminado");
+      onClose();
+      await reloadGroups();
+      router.push("/dashboard");
+    } catch (err) {
+      console.error(err);
+      toast.error(errorMessage(err, "No se pudo eliminar el grupo"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveChanges = async () => {
+    const parsedMax = parseInt(maxBets, 10);
+    if (!groupName.trim()) return toast.error("El nombre es obligatorio");
+    if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 100) {
+      return toast.error("El máximo de apuestas debe estar entre 1 y 100");
+    }
+    if (!deadline) return toast.error("Elige una fecha límite");
+
+    const ok = await run(
+      () =>
+        updateGroup(group.id, {
+          name: groupName,
+          description: groupDescription,
+          deadline: endOfLocalDay(deadline),
+          settings: { maxBets: parsedMax },
+        }),
+      "Cambios guardados",
+      "No se pudieron guardar los cambios"
+    );
+    if (ok) await reloadGroups();
+  };
+
+  const handleGameAction = async () => {
+    const action = gameAction;
+    setGameAction(null);
+    if (action === "close") {
+      await run(
+        () => closeGroupLists(group.id),
+        "Listas cerradas. ¡Que empiece el juego!",
+        "No se pudieron cerrar las listas"
+      );
+    } else if (action === "finalize") {
+      await run(
+        () => finalizeGroup(group.id),
+        "Temporada finalizada",
+        "No se pudo finalizar el grupo"
+      );
+    }
+    await reloadGroups();
+  };
+
+  const tabs: Array<{ id: Tab; label: string; icon: typeof Link }> = [
     { id: "invite", label: "Invitaciones", icon: Link },
     { id: "settings", label: "Configuración", icon: Settings },
     { id: "members", label: "Miembros", icon: Users },
+    { id: "game", label: "Juego", icon: Flag },
     { id: "lists", label: "Listas", icon: ListChecks },
-    { id: "danger", label: "Zona Peligrosa", icon: Trash2 },
+    ...(isCreator
+      ? [{ id: "danger" as Tab, label: "Zona Peligrosa", icon: Trash2 }]
+      : []),
   ];
+
+  const membersWithoutList = Object.values(group.members ?? {}).filter(
+    (m) => m.betCount === 0
+  ).length;
 
   return (
     <>
-      {/* Main Modal */}
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="sm:w-[55vw] sm:max-w-none h-[50vh] max-h-[50vh] p-0">
-          <div className="flex flex-col lg:flex-row h-full max-h-full overflow-y-hidden sm:max-w-none">
+        <DialogContent className="w-[95vw] sm:w-[80vw] lg:w-[60vw] sm:max-w-none h-[80vh] lg:h-[60vh] p-0 overflow-hidden">
+          <div className="flex flex-col lg:flex-row h-full min-h-0">
             {/* Sidebar */}
-            <div className="lg:w-64 border-b lg:border-b-0 lg:border-r border-border bg-muted/20">
+            <div className="lg:w-64 border-b lg:border-b-0 lg:border-r border-border bg-muted/20 shrink-0">
               <DialogHeader className="p-4 lg:p-6 border-b border-border lg:border-b-0">
                 <DialogTitle className="text-lg lg:text-xl">
                   Gestión de Grupo
@@ -153,7 +252,7 @@ export default function GroupManagementModal({
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="p-2 lg:p-4">
+              <nav className="p-2 lg:p-4">
                 <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible">
                   {tabs.map((tab) => {
                     const Icon = tab.icon;
@@ -164,15 +263,8 @@ export default function GroupManagementModal({
                         className={`lg:justify-start whitespace-nowrap lg:w-full ${
                           activeTab === tab.id ? "" : "bg-transparent"
                         }`}
-                        onClick={() =>
-                          setActiveTab(
-                            tab.id as
-                              | "invite"
-                              | "settings"
-                              | "members"
-                              | "danger"
-                          )
-                        }
+                        onClick={() => setActiveTab(tab.id)}
+                        aria-label={tab.label}
                       >
                         <Icon className="w-4 h-4 lg:mr-2 flex-shrink-0" />
                         <span className="hidden sm:inline">{tab.label}</span>
@@ -180,25 +272,32 @@ export default function GroupManagementModal({
                     );
                   })}
                 </div>
-              </div>
+              </nav>
             </div>
 
             {/* Content */}
-            <div className="flex flex-1 w-full h-full overflow-y-auto p-4 lg:p-6">
+            <div className="flex flex-1 w-full min-h-0 overflow-y-auto p-4 lg:p-6">
               {activeTab === "invite" && (
-                <div className="space-y-4">
-                  <h4 className="font-medium mb-2">Invitaciones Activas</h4>
+                <div className="space-y-4 w-full">
+                  <h4 className="font-medium mb-2">Invitación Activa</h4>
+                  {group.status !== "draft" && (
+                    <p className="text-sm text-muted-foreground">
+                      Las listas ya están cerradas: el enlace no permite unirse
+                      a nadie nuevo.
+                    </p>
+                  )}
                   <Button
                     onClick={handleGenerateNewInvite}
                     variant="outline"
                     className="bg-transparent"
+                    disabled={busy}
                   >
                     <RefreshCw className="w-4 h-4 mr-2" />
                     Generar Nuevo Enlace
                   </Button>
-                  <div className="space-y-2 max-w-min overflow-hidden">
-                    {group?.inviteLink && (
-                      <InviteCard tokenId={group!.inviteLink} />
+                  <div className="space-y-2 max-w-full overflow-hidden">
+                    {group.inviteLink && (
+                      <InviteCard tokenId={group.inviteLink} />
                     )}
                   </div>
                 </div>
@@ -215,9 +314,8 @@ export default function GroupManagementModal({
                       <Input
                         id="group-name"
                         value={groupName}
-                        onChange={(e) => {
-                          setGroupName(e.target.value);
-                        }}
+                        maxLength={80}
+                        onChange={(e) => setGroupName(e.target.value)}
                         className="mt-2"
                       />
                     </div>
@@ -226,9 +324,8 @@ export default function GroupManagementModal({
                       <Textarea
                         id="group-description"
                         value={groupDescription}
-                        onChange={(e) => {
-                          setGroupDescription(e.target.value);
-                        }}
+                        maxLength={500}
+                        onChange={(e) => setGroupDescription(e.target.value)}
                         className="mt-2 resize-none max-h-[20vh] overflow-auto"
                         rows={3}
                       />
@@ -239,8 +336,11 @@ export default function GroupManagementModal({
                         <Input
                           id="max-bets"
                           type="number"
+                          min={1}
+                          max={100}
                           value={maxBets}
-                          onChange={(e) => setMaxBets(parseInt(e.target.value))}
+                          disabled={group.status !== "draft"}
+                          onChange={(e) => setMaxBets(e.target.value)}
                           className="mt-2"
                         />
                       </div>
@@ -249,20 +349,19 @@ export default function GroupManagementModal({
                         <Input
                           id="deadline"
                           type="date"
-                          value={deadline.toISOString().split("T")[0]}
-                          onChange={(e) =>
-                            setDeadline(new Date(e.target.value))
-                          }
+                          value={deadline}
+                          disabled={group.status !== "draft"}
+                          onChange={(e) => setDeadline(e.target.value)}
                           className="mt-2"
                         />
                       </div>
                     </div>
                     <Button
                       onClick={handleSaveChanges}
-                      disabled={saving}
+                      disabled={busy}
                       className="w-full sm:w-auto"
                     >
-                      {saving ? "Guardando..." : "Guardar Cambios"}
+                      {busy ? "Guardando..." : "Guardar Cambios"}
                     </Button>
                   </div>
                 </div>
@@ -272,209 +371,261 @@ export default function GroupManagementModal({
                 <div className="space-y-6 h-max w-full">
                   <h3 className="text-lg font-semibold">Miembros del Grupo</h3>
                   <div className="space-y-3">
-                    {Object.keys(group.members!).map((memberId) => {
-                      const member = group.members![memberId];
-                      const isAdmin = member.role === "admin";
-                      const isCreator = memberId === group.creatorId;
-                      const isCurrentUserAdmin =
-                        group.members![currentUser!.uid]?.role === "admin";
+                    {Object.entries(group.members ?? {}).map(
+                      ([memberId, member]) => {
+                        const isAdmin = member.role === "admin";
+                        const isMemberCreator = memberId === group.creatorId;
 
-                      return (
-                        <div
-                          key={memberId}
-                          className="flex items-center w-full justify-between p-3 border border-border rounded-lg"
-                        >
-                          <div className="flex items-center gap-3 w-7/12">
-                            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-                              {isCreator ? (
-                                <Crown className="w-4 h-4 text-yellow-500" />
-                              ) : isAdmin ? (
-                                <ShieldCheck className="w-4 h-4 text-blue-500" />
-                              ) : (
-                                <User className="w-4 h-4 text-gray-500" />
+                        return (
+                          <div
+                            key={memberId}
+                            className="flex items-center w-full justify-between gap-2 p-3 border border-border rounded-lg"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                                {isMemberCreator ? (
+                                  <Crown className="w-4 h-4 text-yellow-500" />
+                                ) : isAdmin ? (
+                                  <ShieldCheck className="w-4 h-4 text-blue-500" />
+                                ) : (
+                                  <User className="w-4 h-4 text-gray-500" />
+                                )}
+                              </div>
+                              <ResolveUserId userId={memberId} />
+                            </div>
+
+                            <div className="flex gap-2 shrink-0">
+                              {!isAdmin && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    run(
+                                      () => promoteToAdmin(group.id, memberId),
+                                      "Miembro promovido a admin",
+                                      "No se pudo promover al miembro"
+                                    )
+                                  }
+                                  aria-label="Promover a admin"
+                                >
+                                  <span className="hidden sm:block">
+                                    Promover a Admin
+                                  </span>
+                                  <span className="sm:hidden">
+                                    <Crown className="w-4 h-4" />
+                                  </span>
+                                </Button>
+                              )}
+
+                              {!isAdmin && !isMemberCreator && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => setMemberToKick(memberId)}
+                                  aria-label="Expulsar"
+                                  className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/20"
+                                >
+                                  <UserMinus className="w-4 h-4" />
+                                </Button>
                               )}
                             </div>
-                            <ResolveUserId userId={memberId} />
                           </div>
-
-                          <div className="flex gap-2 w-5/12 max-w-max">
-                            {/* Promote to Admin button (only if not admin and current user is admin) */}
-                            {!isAdmin && isCurrentUserAdmin && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={async () => {
-                                  await promoteToAdmin(group.id, memberId);
-                                  reloadGroupData();
-                                }}
-                                className="text-clip"
-                              >
-                                <span className="hidden sm:block">
-                                  Promover a Admin
-                                </span>
-                                <span className="sm:hidden">
-                                  <Crown className="w-4 h-4" />
-                                </span>
-                              </Button>
-                            )}
-
-                            {/* Kick button only if not admin */}
-                            {!isAdmin && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setMemberToKick(memberId)}
-                                className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/20"
-                              >
-                                <UserMinus className="w-4 h-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      }
+                    )}
                   </div>
+                </div>
+              )}
+
+              {activeTab === "game" && (
+                <div className="space-y-6 h-max w-full">
+                  <h3 className="text-lg font-semibold">Estado del juego</h3>
+
+                  {group.status === "draft" && (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                          <Lock className="w-4 h-4" /> Cerrar listas
+                        </CardTitle>
+                        <CardDescription>
+                          A partir del cierre nadie puede cambiar su lista ni
+                          unirse, las listas se hacen públicas dentro del grupo
+                          y empiezan a contar los puntos.
+                          {membersWithoutList > 0 &&
+                            ` Ojo: ${membersWithoutList} ${
+                              membersWithoutList === 1
+                                ? "miembro no ha enviado"
+                                : "miembros no han enviado"
+                            } lista.`}
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <Button
+                          disabled={busy}
+                          onClick={() => setGameAction("close")}
+                        >
+                          Cerrar listas y empezar
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  {group.status === "activo" && (
+                    <>
+                      <Card>
+                        <CardHeader>
+                          <CardTitle className="flex items-center gap-2 text-base">
+                            <Flag className="w-4 h-4" /> Finalizar temporada
+                          </CardTitle>
+                          <CardDescription>
+                            Congela la clasificación y declara ganador a quien
+                            tenga más puntos. Hazlo cuando termine el año.
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                          <Button
+                            disabled={busy}
+                            onClick={() => setGameAction("finalize")}
+                          >
+                            Finalizar temporada
+                          </Button>
+                        </CardContent>
+                      </Card>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          run(
+                            () => recomputeGroupPoints(group.id),
+                            "Puntuaciones recalculadas",
+                            "No se pudieron recalcular los puntos"
+                          )
+                        }
+                      >
+                        <RefreshCw className="w-4 h-4 mr-2" /> Recalcular
+                        puntuaciones
+                      </Button>
+                    </>
+                  )}
+
+                  {group.status === "finalizado" && (
+                    <p className="text-sm text-muted-foreground">
+                      La temporada ha terminado. La clasificación es
+                      definitiva.
+                    </p>
+                  )}
                 </div>
               )}
 
               {activeTab === "lists" && (
                 <div className="flex flex-col h-max w-full">
-                  {/* Header stays visible */}
                   <div className="mb-2">
                     <h3 className="text-lg font-semibold">
                       Gestión de Listas (Admin)
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                      Marca un nombre como fallecido en todas las listas de este
-                      grupo.
+                      Las muertes se detectan automáticamente desde Wikidata;
+                      usa esto solo para corregir errores.
                     </p>
                   </div>
 
-                  {/* Scrollable rows */}
-                  <div className="space-y-2">
-                    {(() => {
-                      const summary = new Map<
-                        string,
-                        { total: number; deceased: number; alive: number }
-                      >();
-                      const norm = (s: string) =>
-                        s
-                          .normalize("NFKD")
-                          .replace(/\p{Diacritic}/gu, "")
-                          .trim()
-                          .toLowerCase();
-
-                      for (const memberId of Object.keys(group.members ?? {})) {
-                        const m = group.members![memberId];
-                        for (const bet of m.list?.bets ?? []) {
-                          const key = norm(bet.name);
-                          const current = summary.get(key) ?? {
-                            total: 0,
-                            deceased: 0,
-                            alive: 0,
-                          };
-                          current.total += 1;
-                          if (bet.status === "deceased") current.deceased += 1;
-                          else current.alive += 1;
-                          summary.set(key, current);
-                        }
-                      }
-
-                      const displayNameByKey = new Map<string, string>();
-                      for (const memberId of Object.keys(group.members ?? {})) {
-                        const m = group.members![memberId];
-                        for (const bet of m.list?.bets ?? []) {
-                          const key = norm(bet.name);
-                          if (!displayNameByKey.has(key))
-                            displayNameByKey.set(key, bet.name);
-                        }
-                      }
-
-                      const rows = Array.from(summary.entries())
-                        .map(([key, stats]) => ({
-                          key,
-                          displayName: displayNameByKey.get(key) ?? key,
-                          ...stats,
-                        }))
-                        .sort((a, b) => b.total - a.total);
-
-                      if (!rows.length) {
-                        return (
-                          <div className="text-sm text-muted-foreground">
-                            No hay apuestas en las listas aún.
-                          </div>
-                        );
-                      }
-
-                      return rows.map(
-                        ({ key, displayName, total, deceased, alive }) => {
+                  {group.status === "draft" ? (
+                    <p className="text-sm text-muted-foreground">
+                      Las listas son secretas hasta que se cierren, así que
+                      todavía no puedes verlas.
+                    </p>
+                  ) : betSummary.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No hay apuestas en las listas aún.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {betSummary.map(
+                        ({ wikidataId, name, total, deceased }) => {
                           const allDeceased = deceased === total;
                           return (
                             <div
-                              key={key}
-                              className="flex flex-col w-full mx-auto items-center justify-between p-3 border rounded-lg"
+                              key={wikidataId}
+                              className="flex flex-col sm:flex-row w-full sm:items-center justify-between gap-2 p-3 border rounded-lg"
                             >
-                              <p
-                                className={`font-medium truncate ${
-                                  allDeceased ? "line-through text-red-600" : ""
-                                }`}
-                              >
-                                {displayName}
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                Total: {total}
-                              </p>
+                              <div className="min-w-0">
+                                <p
+                                  className={`font-medium truncate ${
+                                    allDeceased
+                                      ? "line-through text-red-600"
+                                      : ""
+                                  }`}
+                                >
+                                  {name}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  En {total} {total === 1 ? "lista" : "listas"}{" "}
+                                  ·{" "}
+                                  <a
+                                    href={`https://www.wikidata.org/wiki/${wikidataId}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="underline"
+                                  >
+                                    {wikidataId}
+                                  </a>
+                                </p>
+                              </div>
 
-                              <div className="flex items-center gap-2 mt-2">
+                              <div className="flex items-center gap-2">
                                 <Button
                                   size="sm"
                                   variant="destructive"
-                                  disabled={allDeceased}
-                                  onClick={async () => {
-                                    await setNameStatusAcrossGroup(
-                                      group.id,
-                                      displayName,
-                                      "deceased"
-                                    );
-                                    reloadGroupData();
-                                  }}
-                                  className="flex items-center gap-2"
-                                  title={
-                                    allDeceased
-                                      ? "Ya está marcado como fallecido en todas las listas"
-                                      : "Marcar como fallecido en todas las listas"
+                                  disabled={allDeceased || busy}
+                                  onClick={() =>
+                                    run(
+                                      () =>
+                                        setBetStatusAcrossGroup(
+                                          group.id,
+                                          wikidataId,
+                                          "deceased",
+                                          new Date().toISOString()
+                                        ),
+                                      `${name} marcado como fallecido`,
+                                      "No se pudo actualizar"
+                                    )
                                   }
                                 >
-                                  <Ban className="w-4 h-4" />
-                                  Marcar fallecido
+                                  <Ban className="w-4 h-4 mr-1" />
+                                  Fallecido
                                 </Button>
-
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  disabled={alive === total}
-                                  onClick={async () => {
-                                    await setNameStatusAcrossGroup(
-                                      group.id,
-                                      displayName,
-                                      "alive"
-                                    );
-                                    reloadGroupData();
-                                  }}
+                                  disabled={deceased === 0 || busy}
+                                  onClick={() =>
+                                    run(
+                                      () =>
+                                        setBetStatusAcrossGroup(
+                                          group.id,
+                                          wikidataId,
+                                          "alive"
+                                        ),
+                                      `${name} marcado como vivo`,
+                                      "No se pudo actualizar"
+                                    )
+                                  }
                                 >
-                                  Marcar vivo
+                                  Vivo
                                 </Button>
                               </div>
                             </div>
                           );
                         }
-                      );
-                    })()}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {activeTab === "danger" && (
+              {activeTab === "danger" && isCreator && (
                 <div className="space-y-6 h-max w-full">
                   <h3 className="text-lg font-semibold text-red-600 dark:text-red-400">
                     Zona Peligrosa
@@ -494,6 +645,7 @@ export default function GroupManagementModal({
                     <CardContent>
                       <Button
                         variant="destructive"
+                        disabled={busy}
                         onClick={() => setDeleteDialogOpen(true)}
                         className="w-full sm:w-auto"
                       >
@@ -523,9 +675,7 @@ export default function GroupManagementModal({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setMemberToKick(null)}>
-              Cancelar
-            </AlertDialogCancel>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() =>
                 memberToKick && handleConfirmKickMember(memberToKick)
@@ -533,6 +683,33 @@ export default function GroupManagementModal({
               className="bg-red-600 hover:bg-red-700"
             >
               Expulsar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Close / finalize dialog */}
+      <AlertDialog
+        open={!!gameAction}
+        onOpenChange={(open) => !open && setGameAction(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {gameAction === "close"
+                ? "¿Cerrar las listas?"
+                : "¿Finalizar la temporada?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {gameAction === "close"
+                ? "Nadie podrá modificar su lista ni unirse al grupo."
+                : "La clasificación quedará congelada y se declarará el ganador."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={handleGameAction}>
+              Confirmar
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -552,9 +729,7 @@ export default function GroupManagementModal({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setDeleteDialogOpen(false)}>
-              Cancelar
-            </AlertDialogCancel>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmDeleteGroup}
               className="bg-red-600 hover:bg-red-700"
