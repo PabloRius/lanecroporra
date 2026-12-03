@@ -22,7 +22,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-const ABANDON_DAYS = 30;
+import { ABANDON_DAYS, isAbandoned } from "@/lib/abandoned";
 type Tab = "groups" | "users" | "ranking" | "celebs";
 
 export default function AdminPage() {
@@ -70,6 +70,7 @@ export default function AdminPage() {
     const abandoned: GroupDoc[] = [];
     const expiredDrafts: GroupDoc[] = [];
     const overSeasons: GroupDoc[] = [];
+    const withHistory = new Set(archives.map((a) => a.groupId));
 
     for (const g of groups) {
       const status = effectiveStatus(g);
@@ -78,8 +79,19 @@ export default function AdminPage() {
       members += ms.length;
       lists += ms.filter((m) => m.betCount > 0).length;
       const bets = ms.reduce((n, m) => n + m.list.bets.length, 0);
-      const old = now - g.createdAt.getTime() > ABANDON_DAYS * 86400000;
-      if (ms.length === 0 || (bets === 0 && old)) abandoned.push(g);
+      if (
+        isAbandoned(
+          {
+            members: ms.length,
+            bets,
+            hasHistory: withHistory.has(g.id),
+            listsOpen: status === "draft",
+            createdAt: g.createdAt,
+          },
+          new Date(now)
+        )
+      )
+        abandoned.push(g);
       if (g.status === "draft" && status === "activo") expiredDrafts.push(g);
       if (g.status !== "finalizado" && status !== "draft" && seasonOver(g)) overSeasons.push(g);
 
@@ -110,7 +122,7 @@ export default function AdminPage() {
         .sort((a, b) => b.count - a.count)
         .slice(0, 30),
     };
-  }, [groups, users]);
+  }, [groups, users, archives]);
 
   // Ranking global: temporadas archivadas + temporadas en curso
   const ranking = useMemo(() => {
@@ -327,7 +339,7 @@ export default function AdminPage() {
               />
               <Action
                 title="Grupos abandonados"
-                text={`Sin miembros, o sin ninguna apuesta y creados hace más de ${ABANDON_DAYS} días.`}
+                text={`Sin miembros, o que nunca han jugado una temporada y llevan más de ${ABANDON_DAYS} días sin apuestas (no cuenta mientras las listas están abiertas).`}
                 cta={`Borrar ${stats.abandoned.length}`}
                 disabled={!stats.abandoned.length}
                 busy={busy === "delete"}

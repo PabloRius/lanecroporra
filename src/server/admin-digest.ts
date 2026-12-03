@@ -8,6 +8,7 @@
  */
 import type { Firestore } from "firebase-admin/firestore";
 import type { EmailMessage } from "./email.ts";
+import { isAbandoned } from "../lib/abandoned.ts";
 import { effectiveStatus, seasonFromDeadline, upcomingSeason } from "../lib/season.ts";
 
 const MONTHS = [
@@ -112,9 +113,10 @@ export async function buildAdminDigest(
     const status = effectiveStatus({ status: d.status, deadline, season: gSeason }, until);
     byStatus[status] += 1;
 
-    const [members, lists] = await Promise.all([
+    const [members, lists, history] = await Promise.all([
       g.ref.collection("members").get(),
       g.ref.collection("lists").get(),
+      g.ref.collection("seasons").limit(1).get(),
     ]);
     joins += members.docs.filter((m) => inPeriod(toDate(m.data().joinedAt)) && m.id !== d.creatorId).length;
     listsSaved += lists.docs.filter((l) => inPeriod(toDate(l.data().updatedAt))).length;
@@ -124,8 +126,11 @@ export async function buildAdminDigest(
       newGroups.push({ name: d.name ?? "(sin nombre)", creator: nameOf(d.creatorId), members: members.size });
     }
     const bets = lists.docs.reduce((n, l) => n + (l.data().bets?.length ?? 0), 0);
-    const old = !createdAt || until.getTime() - createdAt.getTime() > 30 * 86400000;
-    if (members.size === 0 || (bets === 0 && old)) abandoned.push(d.name ?? g.id);
+    const isOld = isAbandoned(
+      { members: members.size, bets, hasHistory: !history.empty, listsOpen: status === "draft", createdAt: createdAt ?? null },
+      until
+    );
+    if (isOld) abandoned.push(d.name ?? g.id);
 
     if (gSeason === season) {
       membersThisSeason += members.size;
@@ -197,7 +202,7 @@ ${h2(`Los más elegidos en ${season}`)}
 ${list(top.map((t) => `${t.name} — ${t.n} ${t.n === 1 ? "lista" : "listas"}`), "Aún no hay listas.")}
 ${h2("Fallecimientos")}
 ${list([...confirmed.map((n) => `† ${n} (confirmado)`), ...pending.map((n) => `⏳ ${n} (pendiente, 48 h)`)], "Ninguno en este periodo.")}
-${abandoned.length ? `${h2("Grupos abandonados")}<p style="margin:6px 0 0">${abandoned.length} grupos sin miembros o sin apuestas desde hace más de 30 días. Se pueden borrar desde el panel.</p>` : ""}
+${abandoned.length ? `${h2("Grupos abandonados")}<p style="margin:6px 0 0">${abandoned.length} grupos sin miembros, o que nunca han jugado una temporada y llevan más de 30 días sin apuestas fuera del periodo de listas. Se pueden borrar desde el panel.</p>` : ""}
 <p style="margin:24px 0 0"><a href="${baseUrl}/admin" style="display:inline-block;background:#1c1a17;color:#f4f0e6;padding:12px 20px;text-decoration:none;font-weight:bold">Abrir el panel</a></p>
 <p style="font-size:11px;color:#6b6358;margin-top:20px">Solo lo reciben los admins de La Necroporra. En diciembre y enero llega cada lunes; el resto del año, el día 1.</p>
 </div></body></html>`;

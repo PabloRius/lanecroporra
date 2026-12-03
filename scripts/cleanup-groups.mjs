@@ -3,7 +3,8 @@
  * Borra grupos que nunca se llegaron a usar:
  *   - grupos sin miembros, o
  *   - grupos creados hace más de N días (por defecto 30) en los que nadie ha
- *     guardado una lista y que no tienen historial de temporadas.
+ *     guardado una lista, que no tienen historial de temporadas y que no están
+ *     en periodo de listas abiertas (dic–feb).
  * Las cuentas de usuario no se tocan (solo se les quita el grupo de su lista).
  *
  *   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json node scripts/cleanup-groups.mjs            # simulación
@@ -12,10 +13,11 @@
  */
 import { FieldValue } from "firebase-admin/firestore";
 import { APPLY, initDb, toDate } from "./lib/admin.mjs";
+import { isAbandoned } from "../src/lib/abandoned.ts";
+import { effectiveStatus, seasonFromDeadline } from "../src/lib/season.ts";
 
 const daysArg = process.argv.find((a) => a.startsWith("--days="));
 const DAYS = daysArg ? Number(daysArg.split("=")[1]) : 30;
-const cutoff = new Date(Date.now() - DAYS * 86400000);
 const db = initDb();
 
 const groupsSnap = await db.collection("groups").get();
@@ -30,11 +32,14 @@ for (const g of groupsSnap.docs) {
   ]);
   const bets = lists.docs.reduce((n, l) => n + (l.data().bets?.length ?? 0), 0);
   const createdAt = toDate(data.createdAt);
-  const old = !createdAt || createdAt < cutoff;
+  const deadline = toDate(data.deadline) ?? new Date();
+  const season = typeof data.season === "number" ? data.season : seasonFromDeadline(deadline);
+  const open = effectiveStatus({ status: data.status, deadline, season }) === "draft";
 
   let reason = null;
   if (members.empty) reason = "sin miembros";
-  else if (bets === 0 && seasons.empty && old) reason = "sin ninguna apuesta";
+  else if (isAbandoned({ members: members.size, bets, hasHistory: !seasons.empty, listsOpen: open, createdAt: createdAt ?? null }, new Date(), DAYS))
+    reason = "sin ninguna apuesta";
   if (!reason) continue;
 
   doomed.push({ g, data, members, reason });
