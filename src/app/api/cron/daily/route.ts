@@ -1,6 +1,8 @@
 import { adminDb, serverConfigured } from "@/server/admin";
 import { authorize } from "@/server/authorize";
+import { adminDigestPeriod, adminRecipients, buildAdminDigest, digestMessages } from "@/server/admin-digest";
 import { runDaily } from "@/server/daily";
+import { sendEmails } from "@/server/email";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -21,6 +23,14 @@ async function run(req: Request) {
   const dryRun = url.searchParams.get("dryRun") === "1";
   const lines: string[] = [];
   const summary = await runDaily(adminDb(), { dryRun, log: (m) => lines.push(m) });
+
+  // Resumen para admins: solo desde el cron (nunca al pulsar el botón, para no duplicar)
+  const period = auth.who === "cron" && !dryRun ? adminDigestPeriod(new Date()) : null;
+  if (period) {
+    const digest = await buildAdminDigest(adminDb(), period, process.env.PUBLIC_BASE_URL || url.origin);
+    const sent = await sendEmails(digestMessages(digest, await adminRecipients(adminDb())), (m) => lines.push(m));
+    lines.push(`📊 Resumen ${period.kind} de admin enviado a ${sent} admin(s)`);
+  }
   console.log(`[daily] por ${auth.who}\n` + lines.join("\n"));
   return NextResponse.json({ ...summary, log: lines });
 }

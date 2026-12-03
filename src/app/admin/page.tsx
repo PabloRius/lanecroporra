@@ -281,6 +281,25 @@ export default function AdminPage() {
                 }}
               />
               <Action
+                title="Resumen de admin"
+                text="Altas, grupos nuevos, listas y famosos más elegidos. Te llega cada lunes en diciembre y enero, y el día 1 el resto del año."
+                cta="Enviarme el de esta semana"
+                busy={busy === "digest"}
+                onClick={() =>
+                  run("digest", async () => {
+                    const token = await auth.currentUser?.getIdToken();
+                    const res = await fetch("/api/cron/admin-digest", {
+                      method: "POST",
+                      headers: { Authorization: `Bearer ${token}` },
+                    });
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(body.error ?? `Error ${res.status}`);
+                    setJobLog(body.log);
+                    return body.sent ? "Resumen enviado a tu correo" : "Preparado pero no enviado (revisa el registro)";
+                  })
+                }
+              />
+              <Action
                 title="Cerrar listas vencidas"
                 text="Deja constancia del cierre en los grupos cuyo plazo ya pasó (a efectos de juego ya están cerrados)."
                 cta={`Cerrar ${stats.expiredDrafts.length}`}

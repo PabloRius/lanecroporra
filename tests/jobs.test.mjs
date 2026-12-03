@@ -214,3 +214,32 @@ test("cada email lleva su enlace de baja firmado y la cabecera de un clic", asyn
   const t = u1.text.match(/&t=([^\s]+)/)[1];
   assert.equal(validUnsubscribeToken("u3", t), false, "el token de u1 no sirve para u3");
 });
+
+test("calendario del resumen de admin", async () => {
+  const { adminDigestPeriod } = await import("../src/server/admin-digest.ts");
+  const p = (s) => adminDigestPeriod(at(s));
+  assert.equal(p("2026-12-07T06:00:00Z")?.kind, "semanal", "lunes de diciembre");
+  assert.equal(p("2027-01-11T06:00:00Z")?.kind, "semanal", "lunes de enero");
+  assert.equal(p("2026-12-08T06:00:00Z"), null, "martes de diciembre: nada");
+  assert.equal(p("2027-02-01T06:00:00Z"), null, "1 de febrero: enero ya tuvo semanales");
+  assert.equal(p("2027-02-08T06:00:00Z"), null, "lunes de febrero: nada");
+  const mar = p("2027-03-01T06:00:00Z");
+  assert.equal(mar?.kind, "mensual");
+  assert.equal(mar?.label, "febrero de 2027");
+  assert.equal(mar.since.toISOString(), "2027-01-31T23:00:00.000Z");
+  assert.equal(p("2026-12-01T06:00:00Z")?.label, "noviembre de 2026", "1 dic: resumen de noviembre");
+  assert.equal(p("2027-01-01T06:00:00Z"), null, "1 ene: diciembre ya tuvo semanales");
+});
+
+test("contenido del resumen de admin", async () => {
+  const { buildAdminDigest } = await import("../src/server/admin-digest.ts");
+  await db.doc("users/u1").update({ createdAt: at("2027-12-10"), role: "admin" });
+  await db.doc("users/u2").update({ createdAt: at("2027-12-11") });
+  const d = await buildAdminDigest(db, {
+    since: at("2027-12-08"), until: at("2027-12-15"), kind: "semanal", label: "prueba",
+  });
+  assert.equal(d.stats.nuevosUsuarios, 2);
+  assert.ok(d.stats.grupos >= 2);
+  assert.match(d.html, /Altas nuevas/);
+  assert.match(d.subject, /2 altas/);
+});

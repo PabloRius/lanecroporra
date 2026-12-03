@@ -80,6 +80,10 @@ Necesita Java (el emulador de Firestore es un `.jar`).
   siguiente (la anterior queda archivada y sigue sumando hasta el 31/12); el 1
   de enero la cierra con ganador; calcula la popularidad de cada famoso y el
   perfil público (logros) de cada jugador.
+- **Resumen para admins** (lo envía la tarea diaria, `src/server/admin-digest.ts`):
+  altas, grupos nuevos, incorporaciones, listas, famosos más elegidos,
+  fallecimientos y grupos abandonados. Cada lunes en diciembre y enero; el día
+  1 el resto del año. Se puede pedir uno de prueba desde `/admin`.
 - **`/api/cron/monthly`** (día 1, `src/server/monthly.ts`): email resumen a los
   grupos en los que alguien sumó puntos el mes anterior. Cada usuario puede
   desactivarlo en su perfil.
