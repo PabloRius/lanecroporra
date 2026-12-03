@@ -18,12 +18,15 @@ import {
 } from "react";
 
 interface SidebarContextValue {
+  /** nº de grupos del usuario (para la bienvenida de quien no tiene ninguno) */
+  groupsCount: number;
   setOpen: () => void;
   setClose: () => void;
   reloadGroups: () => Promise<void>;
 }
 
 const SidebarContext = createContext<SidebarContextValue>({
+  groupsCount: 0,
   setOpen: () => {},
   setClose: () => {},
   reloadGroups: async () => {},
@@ -89,6 +92,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   return (
     <SidebarContext.Provider
       value={{
+        groupsCount: groups.length,
         setOpen: () => setIsOpen(true),
         setClose: () => setIsOpen(false),
         reloadGroups,
@@ -121,10 +125,17 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
           <nav className="flex-1 overflow-y-auto">
             {groups.length === 0 ? (
-              <p className="p-6 text-sm italic text-muted-foreground">
-                Todavía no estás en ningún grupo. Crea uno o pide un enlace de
-                invitación.
-              </p>
+              <div className="p-5 text-sm">
+                <p className="italic text-muted-foreground">
+                  Todavía no estás en ningún grupo.
+                </p>
+                <Link
+                  href="/dashboard/create-group"
+                  className="mt-2 inline-block font-semibold underline underline-offset-4"
+                >
+                  Crea el tuyo en un minuto →
+                </Link>
+              </div>
             ) : (
               groups.map((group) => {
                 const active = currentGroupId === group.id;

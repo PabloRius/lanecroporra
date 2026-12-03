@@ -1,11 +1,18 @@
 "use client";
 
+import { Welcome } from "@/components/onboarding/welcome";
+import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
 import { Menu } from "lucide-react";
 import Link from "next/link";
 
 export default function DashboardPage() {
-  const { setOpen } = useSidebar();
+  const { setOpen, groupsCount } = useSidebar();
+  const { userDoc } = useAuth();
+
+  // Sin grupos la app no sirve de nada: bienvenida guiada
+  if (groupsCount === 0) return <Welcome name={userDoc?.displayName} />;
+
   return (
     <div className="paper flex min-h-full flex-col items-center justify-center p-6 text-center">
       <p className="kicker">Sección de grupos</p>

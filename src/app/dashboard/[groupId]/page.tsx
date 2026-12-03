@@ -3,6 +3,7 @@
 import { BetRow } from "@/components/group/bet-row";
 import { DeathsWall } from "@/components/group/deaths-wall";
 import { InvitePanel } from "@/components/group/invite-panel";
+import { SetupChecklist } from "@/components/group/setup-checklist";
 import { NewsDialog } from "@/components/group/news-dialog";
 import { GroupEvent } from "@/models/Group";
 import { Leaderboard } from "@/components/group/leaderboard";
@@ -144,6 +145,8 @@ export default function GroupPage({
   const open = listsOpen(group);
   const editable = listsEditable(group);
   const memberCount = Object.keys(group.members).length;
+  // Puesta en marcha guiada para quien administra un grupo recién creado
+  const showSetup = isAdmin && open && (memberCount <= 1 || me.betCount === 0);
   const sent = Object.values(group.members).filter((m) => m.betCount > 0).length;
   const timeLeft = getTimeLeft(group.deadline);
   const daysLeft = timeLeft.months * 30 + timeLeft.days;
@@ -318,29 +321,21 @@ export default function GroupPage({
 
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {/* Avisos */}
-        {open && memberCount === 1 && (
-          <section className="esquela bg-card p-5 sm:p-6">
-            <p className="kicker">Primer paso</p>
-            <h2 className="mt-1 text-2xl font-black sm:text-3xl">
-              Una porra de uno no tiene gracia
-            </h2>
-            <p className="mb-4 mt-1 max-w-xl text-sm text-muted-foreground">
-              Manda este enlace a tu gente. Al abrirlo entran con Google, se
-              unen con un toque y hacen su lista. Puedes hacer la tuya mientras
-              tanto.
-            </p>
-            <InvitePanel
-              groupId={group.id}
-              groupName={group.name}
-              code={group.inviteLink}
-              uid={uid}
-              isAdmin={isAdmin}
-              onChanged={fetchGroupData}
-              variant="plain"
-            />
-          </section>
+        {showSetup && (
+          <SetupChecklist
+            groupId={group.id}
+            groupName={group.name}
+            inviteCode={group.inviteLink}
+            uid={uid}
+            isAdmin={isAdmin}
+            members={memberCount}
+            hasList={me.betCount > 0}
+            listsEditable={editable}
+            opensOn={formatDate(seasonListsOpenAt(group.season))}
+            onChanged={fetchGroupData}
+          />
         )}
-        {open && !editable && (
+        {open && !editable && !showSetup && (
           <Notice>
             <span>
               <strong>Las listas de {group.season} se abren el{" "}
@@ -349,7 +344,7 @@ export default function GroupPage({
             </span>
           </Notice>
         )}
-        {editable && me.betCount === 0 && (
+        {editable && me.betCount === 0 && !showSetup && (
           <Notice tone="blood">
             <span>
               <strong>Aún no has enviado tu lista.</strong> Tienes hasta el{" "}
