@@ -70,6 +70,13 @@ export function AuthCard() {
         <li>† Los demás jugadores solo ven tu nombre.</li>
         <li>† Es un juego. No le deseamos el mal a nadie.</li>
       </ul>
+      <p className="mt-6 text-xs text-muted-foreground">
+        Al continuar aceptas los{" "}
+        <a href="/legal" target="_blank" className="underline underline-offset-4">
+          términos de uso y la política de privacidad
+        </a>
+        .
+      </p>
     </div>
   );
 }

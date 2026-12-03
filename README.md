@@ -94,6 +94,8 @@ Variables de entorno en Vercel (Settings → Environment Variables):
 | `EMAIL_FROM` | Remitente, p. ej. `La Necroporra <avisos@lanecroporra.com>` (dominio verificado en Resend) |
 | `PUBLIC_BASE_URL` | `https://lanecroporra.com` (enlaces de los emails) |
 | `EMAIL_TEST_TO` | Opcional: desvía todos los emails a esta dirección (para pruebas) |
+| `UNSUBSCRIBE_SECRET` | Cadena aleatoria para firmar los enlaces de baja (si falta se usa `CRON_SECRET`) |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | Email de contacto que aparece en `/legal` |
 
 Un admin global también puede lanzar la tarea diaria desde `/admin`
 («Ejecutar ahora» o «Simular»).

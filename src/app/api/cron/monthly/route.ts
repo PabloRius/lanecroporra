@@ -41,6 +41,7 @@ async function handle(req: Request) {
     baseUrl: process.env.PUBLIC_BASE_URL || url.origin,
     log: (m) => lines.push(m),
     testTo,
+    testUid: testTo ? auth.who : undefined,
   });
   const sent = dryRun ? 0 : await sendEmails(messages, (m) => lines.push(m));
   console.log(`[monthly] por ${auth.who}\n` + lines.join("\n"));

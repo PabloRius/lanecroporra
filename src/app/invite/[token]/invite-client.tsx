@@ -149,7 +149,11 @@ export default function InviteClientPage({ token }: { token: string }) {
                   Entrar con Google y unirme
                 </button>
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Solo guardamos tu nombre, tu foto y tu email.
+                  Al unirte aceptas los{" "}
+                  <a href="/legal" target="_blank" className="underline underline-offset-4">
+                    términos y la privacidad
+                  </a>
+                  . Solo guardamos tu nombre, tu foto y tu email.
                 </p>
               </>
             ) : (

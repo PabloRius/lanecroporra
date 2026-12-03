@@ -20,6 +20,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, r));
 process.env.WIKIDATA_API = `http://127.0.0.1:${server.address().port}/w/api.php`;
+process.env.UNSUBSCRIBE_SECRET = "secreto-de-prueba";
 
 const { initializeApp } = await import("firebase-admin/app");
 const { getFirestore } = await import("firebase-admin/firestore");
@@ -197,4 +198,19 @@ test("EMAIL_TEST_TO desvía cualquier envío a una sola dirección", async () =>
     delete process.env.RESEND_API_KEY;
     delete process.env.EMAIL_TEST_TO;
   }
+});
+
+test("cada email lleva su enlace de baja firmado y la cabecera de un clic", async () => {
+  const { validUnsubscribeToken } = await import("../src/server/unsubscribe.ts");
+  const { messages } = await buildMonthlyDigests(db, { now: at("2028-01-01T09:00:00Z") });
+  for (const m of messages) {
+    const link = m.text.match(/\/baja\?u=([^&\s]+)&t=([^\s]+)/);
+    assert.ok(link, "sin enlace de baja");
+    assert.ok(validUnsubscribeToken(decodeURIComponent(link[1]), link[2]));
+    assert.match(m.headers["List-Unsubscribe"], /\/api\/unsubscribe\?u=/);
+    assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+  }
+  const u1 = messages.find((m) => m.to === "u1@x.com");
+  const t = u1.text.match(/&t=([^\s]+)/)[1];
+  assert.equal(validUnsubscribeToken("u3", t), false, "el token de u1 no sirve para u3");
 });

@@ -87,10 +87,12 @@ export default function ProfilePage() {
             className="mt-0.5 h-4 w-4 accent-[var(--blood)]"
             checked={!user.emailOptOut}
             onChange={async (e) => {
+              // Leer antes de esperar: la casilla es controlada y vuelve a su valor
+              const wantsEmails = e.target.checked;
               try {
-                await setEmailOptOut(currentUser.uid, !e.target.checked);
+                await setEmailOptOut(currentUser.uid, !wantsEmails);
                 await reloadUserDoc();
-                toast.success(e.target.checked ? "Recibirás el resumen mensual" : "No te mandaremos más emails");
+                toast.success(wantsEmails ? "Recibirás el resumen mensual" : "No te mandaremos más emails");
               } catch {
                 toast.error("No se pudo guardar");
               }
@@ -99,7 +101,10 @@ export default function ProfilePage() {
           <span>
             <strong>Resumen mensual por email.</strong>{" "}
             <span className="text-muted-foreground">
-              Solo llega los meses en que alguien de tus grupos suma puntos, a {user.email}.
+              Un email por grupo, solo los meses en que alguien de ese grupo suma
+              puntos, a {user.email}. Desmárcalo para no recibir ningún email de la
+              app; puedes volver a activarlo cuando quieras.{" "}
+              <a href="/legal" className="underline underline-offset-4">Privacidad</a>
             </span>
           </span>
         </label>

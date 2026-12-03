@@ -169,6 +169,7 @@ export default function Home() {
       <footer className="border-t-2 border-ink">
         <div className="kicker mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 py-6">
           <span>La Necroporra · {new Date().getFullYear()}</span>
+          <a href="/legal" className="hover:text-foreground">Términos y privacidad</a>
           <span>Descansen en paz las listas ajenas</span>
         </div>
       </footer>

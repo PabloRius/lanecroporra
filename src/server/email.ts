@@ -1,6 +1,12 @@
 // Envío de emails con Resend (https://resend.com). Sin RESEND_API_KEY no se
 // envía nada y solo se registra en el log.
-export type EmailMessage = { to: string; subject: string; html: string; text: string };
+export type EmailMessage = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  headers?: Record<string, string>;
+};
 
 export async function sendEmails(
   messages: EmailMessage[],
