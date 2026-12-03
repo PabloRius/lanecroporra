@@ -11,7 +11,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   try {
     const group = await safeResolveInviteGroup(token);
-    if (!group) return { title: "Invitación no encontrada" };
+    if (!group) return { title: "Invitación no encontrada", robots: { index: false } };
 
     const title = group.invitedBy
       ? `${group.invitedBy} te invita a «${group.name}»`
@@ -20,14 +20,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       group.description ||
       "Haz tu lista de famosos antes del 1 de febrero y compite con tu grupo durante todo el año.";
     return {
-      title,
+      title: { absolute: title },
       description,
+      // Las invitaciones son privadas: vista previa sí, buscadores no
+      robots: { index: false, follow: false },
       openGraph: { title, description, images: ["/logo.png"] },
       twitter: { card: "summary", title, description },
     };
   } catch (error) {
     console.error("Error en metadata:", error);
-    return { title: "Invitación a La Necroporra" };
+    return { title: "Invitación a La Necroporra", robots: { index: false } };
   }
 }
 

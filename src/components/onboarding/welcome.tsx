@@ -107,7 +107,7 @@ export function Welcome({ name }: { name?: string }) {
 
         <p className="mt-8 text-sm text-muted-foreground">
           ¿Primera vez?{" "}
-          <Link href="/" className="underline underline-offset-4 hover:text-foreground">
+          <Link href="/como-jugar" className="underline underline-offset-4 hover:text-foreground">
             Así funciona el juego
           </Link>
           .

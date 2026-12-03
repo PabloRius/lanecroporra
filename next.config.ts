@@ -13,6 +13,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Las imágenes de vista previa leen las fuentes del disco en tiempo de ejecución
+  outputFileTracingIncludes: {
+    "/invite/[token]/opengraph-image": ["./src/assets/fonts/**"],
+    "/opengraph-image": ["./src/assets/fonts/**"],
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

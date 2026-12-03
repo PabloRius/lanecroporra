@@ -71,8 +71,9 @@ export default function Home() {
               <span className="font-medium italic">Que decida el destino.</span>
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground">
-              La porra anual más incómoda de España. Eliges famosos, el año
-              hace el resto y nosotros llevamos la cuenta con Wikidata.
+              <strong className="font-semibold text-foreground">La necroporra online</strong>: la
+              porra anual de famosos más incómoda de España. Eliges famosos con
+              tus amigos, el año hace el resto y nosotros llevamos la cuenta.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <Link
@@ -108,7 +109,12 @@ export default function Home() {
 
         {/* Cómo se juega */}
         <section className="py-10">
-          <h2 className="mb-6 text-3xl font-black">Cómo se juega</h2>
+          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-3xl font-black">Cómo se juega</h2>
+            <Link href="/como-jugar" className="text-sm underline underline-offset-4 hover:text-foreground">
+              Reglas completas y preguntas frecuentes →
+            </Link>
+          </div>
           <ol className="grid border-t border-ink sm:grid-cols-2 lg:grid-cols-4">
             {steps.map((step, i) => (
               <li
@@ -169,7 +175,9 @@ export default function Home() {
       <footer className="border-t-2 border-ink">
         <div className="kicker mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 py-6">
           <span>La Necroporra · {new Date().getFullYear()}</span>
-          <a href="/legal" className="hover:text-foreground">Términos y privacidad</a>
+          <Link href="/como-jugar" className="hover:text-foreground">Cómo jugar</Link>
+          <Link href="/blog" className="hover:text-foreground">Blog</Link>
+          <Link href="/legal" className="hover:text-foreground">Términos y privacidad</Link>
           <span>Descansen en paz las listas ajenas</span>
         </div>
       </footer>

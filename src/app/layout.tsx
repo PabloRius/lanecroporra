@@ -15,47 +15,43 @@ const playfair = Playfair_Display({
   variable: "--font-playfair",
 });
 
+const SITE = "https://www.lanecroporra.com";
+const DESCRIPTION =
+  "La necroporra online: crea un grupo con tus amigos, elige tu lista de famosos antes del 1 de febrero y suma un punto por cada uno que fallezca durante el año. Gratis, sin dinero y con detección automática.";
+
 export const metadata: Metadata = {
-  title: "La Necroporra - El Reto Anual más Controvertido",
-  description:
-    "Únete al reto viral de España. Crea tu lista de famosos y compite con tus amigos en La Necroporra.",
+  metadataBase: new URL(SITE),
+  title: {
+    default: "La Necroporra · La porra de famosos para jugar con tus amigos",
+    template: "%s · La Necroporra",
+  },
+  description: DESCRIPTION,
+  applicationName: "La Necroporra",
   keywords: [
-    "Necroporra",
-    "Reto viral",
-    "España",
-    "Juego anual",
-    "Lista de famosos",
-    "Competencia",
-    "Apuestas divertidas",
+    "necroporra",
+    "necroporra online",
+    "porra de famosos",
+    "dead pool",
+    "deadpool famosos",
+    "lista de famosos",
+    "juego con amigos",
   ],
-  authors: [
-    { name: "Pablo Garcia Rius", url: "https://pablogrius.com" },
-    { name: "La Necroporra", url: "https://lanecroporra.com" },
-  ],
-  metadataBase: new URL("https://lanecroporra.com"),
+  authors: [{ name: "La Necroporra", url: SITE }],
+  alternates: { canonical: "/" },
   openGraph: {
-    title: "La Necroporra - El Reto Anual más Controvertido",
-    description:
-      "Únete al reto viral de España. Crea tu lista de famosos y compite con tus amigos en La Necroporra.",
-    url: "https://lanecroporra.com",
+    title: "La Necroporra · La porra de famosos para jugar con tus amigos",
+    description: DESCRIPTION,
+    url: SITE,
     siteName: "La Necroporra",
-    images: [
-      {
-        url: "/logo.png",
-        width: 512,
-        height: 512,
-        alt: "Logo de La Necroporra",
-      },
-    ],
     locale: "es_ES",
     type: "website",
+    images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "La Necroporra" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "La Necroporra - El Reto Anual más Controvertido",
-    description:
-      "Únete al reto viral de España. Crea tu lista de famosos y compite con tus amigos en La Necroporra.",
-    images: ["/logo.png"],
+    title: "La Necroporra",
+    description: DESCRIPTION,
+    images: ["/opengraph-image"],
   },
   icons: {
     icon: [
@@ -65,6 +61,14 @@ export const metadata: Metadata = {
     apple: [{ url: "/logo.png", sizes: "180x180", type: "image/png" }],
   },
   robots: { index: true, follow: true },
+  formatDetection: { telephone: false },
+};
+
+export const viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f0e6" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c1a17" },
+  ],
 };
 
 export default function RootLayout({
@@ -79,24 +83,32 @@ export default function RootLayout({
       className={`${GeistSans.variable} ${GeistMono.variable} ${playfair.variable}`}
     >
       <head>
-        <meta charSet="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
 
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify({
               "@context": "https://schema.org",
-              "@type": "WebSite",
-              name: "La Necroporra",
-              url: "https://lanecroporra.com",
-              description:
-                "Únete al reto viral de España. Crea tu lista de famosos y compite con tus amigos en La Necroporra.",
-              publisher: {
-                "@type": "Organization",
-                name: "La Necroporra",
-                logo: "https://lanecroporra.com/logo.png",
-              },
+              "@graph": [
+                {
+                  "@type": "WebSite",
+                  "@id": `${SITE}/#website`,
+                  name: "La Necroporra",
+                  url: SITE,
+                  inLanguage: "es-ES",
+                  description: DESCRIPTION,
+                },
+                {
+                  "@type": "WebApplication",
+                  name: "La Necroporra",
+                  url: SITE,
+                  applicationCategory: "GameApplication",
+                  operatingSystem: "Web",
+                  inLanguage: "es-ES",
+                  offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
+                  description: DESCRIPTION,
+                },
+              ],
             }),
           }}
         />
