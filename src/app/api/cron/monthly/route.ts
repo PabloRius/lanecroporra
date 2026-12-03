@@ -18,13 +18,40 @@ async function handle(req: Request) {
   const url = new URL(req.url);
   const dryRun = url.searchParams.get("dryRun") === "1";
   const lines: string[] = [];
+
+  // Modo prueba: solo al email del admin que lo pide (nunca desde el cron)
+  let testTo: string | undefined;
+  if (url.searchParams.get("test") === "1") {
+    if (auth.who === "cron") {
+      return NextResponse.json({ error: "El modo prueba es solo para admins" }, { status: 400 });
+    }
+    testTo = (await adminDb().collection("users").doc(auth.who).get()).data()?.email;
+    if (!testTo) return NextResponse.json({ error: "Tu usuario no tiene email" }, { status: 400 });
+  }
+
+  // upcoming=1: lo que saldría el próximo día 1 (lo acumulado este mes)
+  const today = new Date();
+  const now =
+    url.searchParams.get("upcoming") === "1"
+      ? new Date(today.getFullYear(), today.getMonth() + 1, 1)
+      : today;
+
   const { messages, groups } = await buildMonthlyDigests(adminDb(), {
+    now,
     baseUrl: process.env.PUBLIC_BASE_URL || url.origin,
     log: (m) => lines.push(m),
+    testTo,
   });
   const sent = dryRun ? 0 : await sendEmails(messages, (m) => lines.push(m));
   console.log(`[monthly] por ${auth.who}\n` + lines.join("\n"));
-  return NextResponse.json({ dryRun, groups, prepared: messages.length, sent, log: lines });
+  return NextResponse.json({
+    dryRun,
+    test: !!testTo,
+    groups,
+    prepared: messages.length,
+    sent,
+    log: lines,
+  });
 }
 
 export const GET = handle;

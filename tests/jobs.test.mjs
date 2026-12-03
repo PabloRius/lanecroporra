@@ -162,3 +162,39 @@ test("resumen mensual: solo grupos con puntos, sin quien se dio de baja", async 
   const none = await buildMonthlyDigests(db, { now: at("2027-12-01T09:00:00Z") });
   assert.equal(none.messages.length, 0, "en noviembre no hubo puntos");
 });
+
+test("modo prueba: un email por grupo y solo a la dirección indicada", async () => {
+  const { messages } = await buildMonthlyDigests(db, {
+    now: at("2028-01-15T09:00:00Z"),
+    testTo: "admin@x.com",
+  });
+  assert.ok(messages.length >= 1);
+  assert.ok(messages.every((m) => m.to === "admin@x.com"));
+  assert.ok(messages.every((m) => m.subject.startsWith("[Prueba]")));
+});
+
+test("EMAIL_TEST_TO desvía cualquier envío a una sola dirección", async () => {
+  const { sendEmails } = await import("../src/server/email.ts");
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(...JSON.parse(init.body));
+    return new Response("{}", { status: 200 });
+  };
+  process.env.RESEND_API_KEY = "test";
+  process.env.EMAIL_TEST_TO = "yo@x.com";
+  try {
+    const msgs = [
+      { to: "a@x.com", subject: "S", html: "", text: "" },
+      { to: "b@x.com", subject: "S", html: "", text: "" },
+    ];
+    await sendEmails(msgs);
+    assert.equal(sent.length, 1, "un único email por asunto");
+    assert.equal(sent[0].to, "yo@x.com");
+    assert.match(sent[0].subject, /^\[Prueba → a@x.com\]/);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_TEST_TO;
+  }
+});

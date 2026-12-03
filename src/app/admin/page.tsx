@@ -183,9 +183,10 @@ export default function AdminPage() {
   const q = query.trim().toLowerCase();
 
   // Lanza una tarea del servidor con el token del admin
-  const callJob = async (job: "daily" | "monthly", dryRun = false) => {
+  const callJob = async (job: "daily" | "monthly", dryRun = false, extra = "") => {
     const token = await auth.currentUser?.getIdToken();
-    const res = await fetch(`/api/cron/${job}${dryRun ? "?dryRun=1" : ""}`, {
+    const qs = [dryRun ? "dryRun=1" : "", extra].filter(Boolean).join("&");
+    const res = await fetch(`/api/cron/${job}${qs ? `?${qs}` : ""}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -231,7 +232,7 @@ export default function AdminPage() {
             </dl>
 
             {/* Mantenimiento */}
-            <section className="grid gap-4 py-8 md:grid-cols-2 xl:grid-cols-4">
+            <section className="grid gap-4 py-8 md:grid-cols-2 xl:grid-cols-3">
               <Action
                 title="Tarea diaria"
                 text="Se ejecuta sola cada mañana: muertes (con 48 h de confirmación), puntos, esquelas, cierres y paso de temporada. Puedes lanzarla ya."
@@ -251,6 +252,31 @@ export default function AdminPage() {
                       const s = await callJob("daily", true);
                       setJobLog(s.log);
                       return `Simulación: ${s.writes} cambios pendientes`;
+                    }),
+                }}
+              />
+              <Action
+                title="Email mensual"
+                text="Sale solo el día 1 a los grupos donde alguien puntuó el mes anterior. Pruébalo aquí: la prueba te llega solo a ti."
+                cta="Enviarme una prueba"
+                busy={busy === "mail"}
+                onClick={() =>
+                  run("mail", async () => {
+                    const s = await callJob("monthly", false, "test=1");
+                    setJobLog(s.log);
+                    if (!s.prepared) return "No hay esquelas todavía para montar el email de prueba";
+                    return s.sent
+                      ? `Enviado: ${s.sent} ${s.sent === 1 ? "email" : "emails"} de prueba a tu correo`
+                      : "Preparado pero no enviado (revisa el registro)";
+                  })
+                }
+                secondary={{
+                  label: "¿A quién le llegaría el día 1?",
+                  onClick: () =>
+                    run("mail", async () => {
+                      const s = await callJob("monthly", true, "upcoming=1");
+                      setJobLog(s.log);
+                      return `El día 1 saldrían ${s.prepared} emails (${s.groups.length} grupos). No se ha enviado nada.`;
                     }),
                 }}
               />

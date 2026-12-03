@@ -93,9 +93,19 @@ Variables de entorno en Vercel (Settings → Environment Variables):
 | `RESEND_API_KEY` | Clave de [Resend](https://resend.com) para los emails (opcional) |
 | `EMAIL_FROM` | Remitente, p. ej. `La Necroporra <avisos@lanecroporra.com>` (dominio verificado en Resend) |
 | `PUBLIC_BASE_URL` | `https://lanecroporra.com` (enlaces de los emails) |
+| `EMAIL_TEST_TO` | Opcional: desvía todos los emails a esta dirección (para pruebas) |
 
 Un admin global también puede lanzar la tarea diaria desde `/admin`
 («Ejecutar ahora» o «Simular»).
+
+**Probar los emails sin molestar a nadie:**
+
+- En `/admin` → «Email mensual» → **Enviarme una prueba**: monta el email con
+  las esquelas más recientes y lo manda solo al email del admin que lo pulsa.
+  «¿A quién le llegaría el día 1?» cuenta los destinatarios sin enviar nada.
+- Red de seguridad: con la variable `EMAIL_TEST_TO=tu@email` en Vercel, *todo*
+  email (también el del cron) se desvía a esa dirección. Quítala cuando
+  quieras que lleguen de verdad.
 
 ## Mantenimiento a mano (scripts con firebase-admin)
 

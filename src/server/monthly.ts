@@ -14,6 +14,11 @@ export type MonthlyOptions = {
   now?: Date;
   baseUrl?: string;
   log?: (m: string) => void;
+  /**
+   * Modo prueba: un email por grupo, solo a esta dirección, con las esquelas
+   * más recientes (aunque no sean del mes pasado). Máximo 3 grupos.
+   */
+  testTo?: string;
 };
 
 function toDate(v: unknown): Date | null {
@@ -40,8 +45,11 @@ export async function buildMonthlyDigests(
   const now = opts.now ?? new Date();
   const baseUrl = opts.baseUrl ?? "https://lanecroporra.com";
   const log = opts.log ?? (() => {});
-  const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const end = new Date(now.getFullYear(), now.getMonth(), 1);
+  const test = opts.testTo;
+  const start = test
+    ? new Date(now.getTime() - 365 * 86400000)
+    : new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const end = test ? now : new Date(now.getFullYear(), now.getMonth(), 1);
   const monthName = MONTHS[start.getMonth()];
 
   const messages: EmailMessage[] = [];
@@ -57,12 +65,14 @@ export async function buildMonthlyDigests(
 
   const groups = await db.collection("groups").get();
   for (const g of groups.docs) {
+    if (test && groupsWithNews.length >= 3) break;
     const events = (await g.ref.collection("events").get()).docs
       .map((e) => e.data())
       .filter((e) => {
         const at = toDate(e.createdAt);
-        return !e.backfilled && at && at >= start && at < end;
+        return (test || !e.backfilled) && at && at >= start && at < end;
       })
+      .slice(-3)
       .sort((a, b) => (toDate(a.createdAt)!.getTime() - toDate(b.createdAt)!.getTime()));
     if (!events.length) continue;
 
@@ -97,7 +107,9 @@ export async function buildMonthlyDigests(
     );
 
     const url = `${baseUrl}/dashboard/${g.id}`;
-    const subject = `💀 ${lines.length === 1 ? "Novedades" : `${lines.length} novedades`} en «${group.name}»`;
+    const subject =
+      (test ? "[Prueba] " : "") +
+      `💀 ${lines.length === 1 ? "Novedades" : `${lines.length} novedades`} en «${group.name}»`;
     const html = `<!doctype html><html><body style="margin:0;background:#f4f0e6;padding:24px;font-family:Georgia,'Times New Roman',serif;color:#1c1a17">
 <div style="max-width:520px;margin:0 auto;background:#fbf9f4;border:3px double #1c1a17;padding:28px">
 <p style="font:11px/1.4 monospace;letter-spacing:.15em;text-transform:uppercase;color:#6b6358;margin:0">La Necroporra · ${monthName}</p>
@@ -123,6 +135,12 @@ ${top.map((t, i) => `<tr><td style="padding:4px 0;color:#6b6358">${i + 1}</td><t
       `\n\nClasificación ${season}:\n` +
       top.map((t, i) => `${i + 1}. ${t.name} — ${t.points}`).join("\n") +
       `\n\nVer el grupo: ${url}\nDesactivar estos emails: ${baseUrl}/profile`;
+
+    if (test) {
+      messages.push({ to: test, subject, html, text });
+      log(`✉️  [prueba] ${group.name}: ${lines.length} esquelas → ${test}`);
+      continue;
+    }
 
     const members = await g.ref.collection("members").get();
     for (const m of members.docs) {
