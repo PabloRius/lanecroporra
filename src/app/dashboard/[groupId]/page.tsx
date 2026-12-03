@@ -1,5 +1,6 @@
 "use client";
 
+import { GhostList, rejectedAtClose, RulesSummary } from "@/components/group/list-extras";
 import { BetRow } from "@/components/group/bet-row";
 import { DeathsWall } from "@/components/group/deaths-wall";
 import { InvitePanel } from "@/components/group/invite-panel";
@@ -433,6 +434,7 @@ export default function GroupPage({
                 </Link>
               )}
             </div>
+            <RulesSummary group={group} className="mb-4" />
             {me.list.bets.length ? (
               <ul className="border-y-2 border-ink bg-card px-3">
                 {me.list.bets.map((bet, i) => (
@@ -443,9 +445,12 @@ export default function GroupPage({
               <p className="border-y-2 border-ink py-8 text-center text-muted-foreground">
                 {open
                   ? "Lista vacía. Aún estás a tiempo."
+                  : rejectedAtClose(me.list.bets, me.list.ghosts)
+                  ? "Tu lista tenía errores al cerrar y no fue admitida: nadie cumplía las reglas del grupo. Esta temporada no puntúas."
                   : "No enviaste lista esta temporada, así que no puntúas."}
               </p>
             )}
+            <GhostList ghosts={me.list.ghosts} season={group.season} />
           </section>
         )}
 

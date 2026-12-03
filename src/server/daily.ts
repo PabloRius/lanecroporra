@@ -2,6 +2,8 @@
  * Tarea diaria (Vercel Cron, o `npm run sync` a mano). Hace, por orden:
  *
  *  1. Rellena `season` en grupos antiguos y cierra los plazos vencidos.
+ *     Al cerrar revisa las listas: rehace las edades con Wikidata y quita
+ *     (como fantasmas) a los últimos que no cumplen las reglas del grupo.
  *  2. Busca fallecimientos en Wikidata. Uno nuevo queda PENDIENTE y solo se
  *     confirma si sigue ahí CONFIRM_HOURS después (protege del vandalismo).
  *  3. Aplica los confirmados: marca apuestas, recalcula puntos, crea la
@@ -29,6 +31,12 @@ import {
   type SeasonInfo,
 } from "../lib/season.ts";
 import { getDeathStatuses } from "../lib/wikidata.ts";
+import { normalizeRuleSet, type RuleSet } from "../lib/age-rules.ts";
+import type { GhostBet } from "../models/List";
+import { fillBirthDates, trimLists, type ListNotice } from "./settings.ts";
+
+/** Las listas se revisan al cerrar a partir de esta temporada */
+export const RULES_FROM_SEASON = 2027;
 
 export const CONFIRM_HOURS = 48;
 
@@ -36,12 +44,16 @@ export type DailyOptions = {
   now?: Date;
   dryRun?: boolean;
   log?: (msg: string) => void;
+  /** para pruebas: sustituye la consulta de fechas de nacimiento a Wikidata */
+  birthDates?: (ids: string[]) => Promise<Record<string, string | null>>;
 };
 
 export type DailySummary = {
   dryRun: boolean;
   groups: number;
   closed: string[];
+  /** listas recortadas al cerrar: "Grupo: uid (-n)" */
+  trimmed: string[];
   checked: number;
   pending: string[];
   confirmed: string[];
@@ -66,9 +78,12 @@ type Group = {
   deadline: Date;
   closedAt: Date | null;
   maxBets: number;
+  settings: RuleSet;
+  nextSettings: RuleSet | null;
+  closeCheckedSeason: number | null;
   winnerIds: string[];
   members: Map<string, Doc>;
-  lists: Map<string, { ref: DocumentReference; bets: BetDoc[] }>;
+  lists: Map<string, { ref: DocumentReference; bets: BetDoc[]; ghosts: GhostBet[] }>;
   archives: Map<number, Doc>;
   events: Map<string, Doc>;
   dirty: Record<string, unknown>;
@@ -138,7 +153,7 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
   const log = opts.log ?? (() => {});
   const w = makeWriter(db, dryRun);
   const summary: DailySummary = {
-    dryRun, groups: 0, closed: [], checked: 0, pending: [], confirmed: [], rejected: [],
+    dryRun, groups: 0, closed: [], trimmed: [], checked: 0, pending: [], confirmed: [], rejected: [],
     pointChanges: 0, newEvents: 0, finalized: [], rolled: [], profiles: 0, writes: 0,
   };
 
@@ -163,9 +178,14 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
         deadline,
         closedAt: toDate(d.closedAt),
         maxBets: d.settings?.maxBets ?? 0,
+        settings: normalizeRuleSet(d.settings),
+        nextSettings: d.nextSettings ? normalizeRuleSet(d.nextSettings) : null,
+        closeCheckedSeason: typeof d.closeCheckedSeason === "number" ? d.closeCheckedSeason : null,
         winnerIds: d.winnerIds ?? [],
         members: new Map(members.docs.map((m) => [m.id, { ref: m.ref, data: m.data() }])),
-        lists: new Map(lists.docs.map((l) => [l.id, { ref: l.ref, bets: l.data().bets ?? [] }])),
+        lists: new Map(
+          lists.docs.map((l) => [l.id, { ref: l.ref, bets: l.data().bets ?? [], ghosts: l.data().ghosts ?? [] }])
+        ),
         archives: new Map(seasons.docs.map((s) => [Number(s.id), { ref: s.ref, data: s.data() }])),
         events: new Map(events.docs.map((e) => [e.id, { ref: e.ref, data: e.data() }])),
         dirty: {},
@@ -213,6 +233,66 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
       g.log.push("Plazo cumplido: listas cerradas automáticamente.");
       summary.closed.push(g.name);
       log(`📅 ${g.name}: listas cerradas (plazo ${g.deadline.toISOString()})`);
+    }
+  }
+
+  // ------------------------------- 1b. revisión de listas recién cerradas
+  const toReview = groups.filter(
+    (g) =>
+      g.status === "activo" &&
+      g.season >= RULES_FROM_SEASON &&
+      g.closeCheckedSeason !== g.season &&
+      effectiveStatus(info(g), now) === "activo"
+  );
+  if (toReview.length) {
+    const rows = toReview.flatMap((g) =>
+      [...g.lists.entries()]
+        .filter(([uid]) => g.members.has(uid))
+        .map(([uid, l]) => ({ g, uid, ref: l.ref, bets: l.bets, ghosts: l.ghosts, before: JSON.stringify(l.bets) }))
+    );
+    let fetched = true;
+    try {
+      // Edades sacadas de nuevo de Wikidata: no nos fiamos de lo que mandó el navegador
+      await fillBirthDates(rows, { refresh: true, fetcher: opts.birthDates });
+    } catch (err) {
+      fetched = false;
+      log(`⚠️  No se pudieron consultar las edades en Wikidata (${(err as Error).message}). Se reintenta mañana.`);
+    }
+    if (fetched) {
+      for (const g of toReview) {
+        const mine = rows.filter((r) => r.g === g);
+        const changes = trimLists(mine, g.settings, g.season, "close", now);
+        const byUid = new Map(changes.map((c) => [c.list.uid, c]));
+        for (const r of mine) {
+          const c = byUid.get(r.uid);
+          const l = g.lists.get(r.uid)!;
+          if (c) {
+            l.bets = c.kept;
+            l.ghosts = c.ghosts;
+            w.update(r.ref, { bets: c.kept, ghosts: c.ghosts, updatedAt: now });
+            const member = g.members.get(r.uid)!;
+            member.data.betCount = c.kept.length;
+            w.update(member.ref, { betCount: c.kept.length });
+            const notice: ListNotice = {
+              groupId: g.id, groupName: g.name, season: g.season, reason: "close",
+              names: c.dropped.map((d) => d.name), at: now,
+            };
+            w.set(db.collection("users").doc(r.uid), { listNotices: FieldValue.arrayUnion(notice) }, true);
+            summary.trimmed.push(`${g.name}: ${r.uid} (-${c.dropped.length})`);
+            log(`✂️  ${g.name}: ${r.uid} pierde ${c.dropped.map((d) => d.name).join(", ")}`);
+          } else if (JSON.stringify(r.bets) !== r.before) {
+            l.bets = r.bets;
+            w.update(r.ref, { bets: r.bets });
+          }
+        }
+        if (changes.length) {
+          g.log.push(
+            `Revisión de listas: ${changes.length} ${changes.length === 1 ? "lista no cumplía" : "listas no cumplían"} las reglas y ${changes.length === 1 ? "ha perdido" : "han perdido"} a alguien.`
+          );
+        }
+        g.closeCheckedSeason = g.season;
+        g.dirty.closeCheckedSeason = g.season;
+      }
     }
   }
 
@@ -439,7 +519,8 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
     const winners = standings.filter((s) => winnerIds.includes(s.uid)).map((s) => s.displayName);
     const data = {
       season: g.season, final: true, groupName: g.name, deadline: g.deadline,
-      closedAt: gameStart(info(g)), finishedAt: now, maxBets: g.maxBets, winnerIds, standings,
+      closedAt: gameStart(info(g)), finishedAt: now, maxBets: g.maxBets, rules: g.settings.rules,
+      winnerIds, standings,
     };
     const ref = g.ref.collection("seasons").doc(String(g.season));
     g.archives.set(g.season, { ref, data });
@@ -469,7 +550,8 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
       const standings = await snapshotStandings(g);
       const data = {
         season: g.season, final: false, groupName: g.name, deadline: g.deadline,
-        closedAt: gameStart(info(g)), finishedAt: null, maxBets: g.maxBets, winnerIds: [], standings,
+        closedAt: gameStart(info(g)), finishedAt: null, maxBets: g.maxBets, rules: g.settings.rules,
+        winnerIds: [], standings,
       };
       const ref = g.ref.collection("seasons").doc(String(g.season));
       g.archives.set(g.season, { ref, data });
@@ -491,6 +573,14 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
       season: g.season, status: "draft", deadline: g.deadline,
       closedAt: null, finishedAt: null, winnerIds: [],
     });
+    if (g.nextSettings) {
+      // Cambios de reglas guardados para esta temporada
+      g.settings = g.nextSettings;
+      g.maxBets = g.nextSettings.maxBets;
+      g.nextSettings = null;
+      g.dirty.settings = { maxBets: g.settings.maxBets, rules: g.settings.rules };
+      g.dirty.nextSettings = FieldValue.delete();
+    }
     g.log.push(
       `Arranca la temporada ${g.season}: listas abiertas hasta el 1 de febrero.` +
         (g.archives.get(was)?.data.final === false ? ` La ${was} sigue sumando puntos hasta el 31 de diciembre.` : "")

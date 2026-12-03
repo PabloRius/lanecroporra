@@ -115,9 +115,15 @@ service cloud.firestore {
         && uid() == userId
         && changed().hasOnly([
           "displayName", "photoURL", "email", "groups", "emailOptOut",
-          "createdGroupsCount", "lastDeletedGroupId"
+          "createdGroupsCount", "lastDeletedGroupId", "listNotices"
         ])
         && request.resource.data.groups is list
+        // Los avisos los escribe el servidor; el usuario solo puede descartarlos
+        && (
+          !changed().hasAny(["listNotices"])
+          || (request.resource.data.listNotices is list
+              && request.resource.data.listNotices.size() < resource.data.get("listNotices", []).size())
+        )
         && (
           !changed().hasAny(["createdGroupsCount", "lastDeletedGroupId"])
           || (
@@ -195,7 +201,9 @@ service cloud.firestore {
         && request.resource.data.name.size() <= 80
         && request.resource.data.description is string
         && request.resource.data.description.size() <= 500
-        && request.resource.data.settings.keys().hasOnly(["maxBets"])
+        && request.resource.data.settings.keys().hasOnly(["maxBets", "rules"])
+        && request.resource.data.settings.get("rules", []) is list
+        && request.resource.data.settings.get("rules", []).size() <= 6
         && request.resource.data.settings.maxBets is int
         && request.resource.data.settings.maxBets >= 1
         && request.resource.data.settings.maxBets <= 100
@@ -214,13 +222,24 @@ service cloud.firestore {
           )
         );
 
-      // Admins del grupo: editar ajustes y avanzar el estado del juego
+      // Admins del grupo: editar ajustes y avanzar el estado del juego.
+      // Tamaño de lista y reglas de edad solo los cambia el servidor
+      // (/api/groups/{id}/settings), salvo al empezar temporada, cuando se
+      // aplican las reglas que el propio servidor dejó en nextSettings.
       allow update: if isGroupAdmin(groupId)
         && changed().hasOnly([
-          "name", "description", "deadline", "settings", "status",
+          "name", "description", "deadline", "settings", "nextSettings", "status",
           "inviteLink", "activityLog", "closedAt", "finishedAt", "winnerIds",
           "season", "lastEventAt"
         ])
+        && (
+          !changed().hasAny(["settings", "nextSettings"])
+          || (request.resource.data.status == "draft"
+              && resource.data.status != "draft"
+              && "nextSettings" in resource.data
+              && request.resource.data.settings == resource.data.nextSettings
+              && !("nextSettings" in request.resource.data))
+        )
         && (!changed().hasAny(["deadline", "season"]) || deadlineOk(request.resource.data))
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
@@ -337,9 +356,11 @@ service cloud.firestore {
           && memberId == uid()
           && isMember(groupId)
           && listsEditable(groupId)
-          && request.resource.data.keys().hasOnly(["bets", "updatedAt"])
+          && request.resource.data.keys().hasOnly(["bets", "ghosts", "updatedAt"])
           && request.resource.data.bets is list
-          && request.resource.data.bets.size() <= groupData(groupId).settings.maxBets;
+          && request.resource.data.bets.size() <= groupData(groupId).settings.maxBets
+          && request.resource.data.get("ghosts", []) is list
+          && request.resource.data.get("ghosts", []).size() <= 100;
 
         // Admins (del grupo o globales) solo cambian estados, no el tamaño
         allow update: if (isGroupAdmin(groupId) || isGlobalAdmin())

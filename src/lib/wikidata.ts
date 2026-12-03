@@ -16,6 +16,8 @@ export type WikiPerson = {
   wikidataId: string;
   isAlive: boolean;
   age: number | null;
+  /** "AAAA-MM-DD" o null si Wikidata no la tiene */
+  birthDate: string | null;
   diedAt: string | null;
 };
 
@@ -141,10 +143,28 @@ export async function searchPeople(
       snippet,
       isAlive: !death && validClaims(entity, "P570").length === 0,
       age: birth ? computeAge(birth, death ?? new Date()) : null,
+      birthDate: birth ? birth.toISOString().slice(0, 10) : null,
       diedAt: death ? death.toISOString() : null,
     });
   }
   return people;
+}
+
+/**
+ * Fecha de nacimiento ("AAAA-MM-DD" o null) de cada ID. Los que Wikidata no
+ * devuelve no aparecen en el resultado.
+ */
+export async function getBirthDates(ids: string[]): Promise<Record<string, string | null>> {
+  if (!ids.length) return {};
+  const entities = await getEntities(ids, "claims");
+  const result: Record<string, string | null> = {};
+  for (const id of ids) {
+    const entity = entities[id];
+    if (!entity || entity.missing !== undefined) continue;
+    const birth = claimDate(entity, "P569");
+    result[id] = birth ? birth.toISOString().slice(0, 10) : null;
+  }
+  return result;
 }
 
 export type DeathStatus = { deceased: boolean; diedAt: string | null };

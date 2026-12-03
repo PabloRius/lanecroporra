@@ -28,6 +28,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { AgeRulesEditor } from "@/components/group/age-rules-editor";
+import { normalizeRuleSet, RuleSet, sameRuleSet, validateRuleSet } from "@/lib/age-rules";
 import { deadlineFromInput, formatDate, toDateInputValue } from "@/lib/dates";
 import { canCloseEarly, listsOpen, seasonDeadlineCap, seasonEarliestClose } from "@/lib/season";
 import {
@@ -37,6 +39,7 @@ import {
   kickMember,
   promoteToAdmin,
   recomputeGroupPoints,
+  saveGroupSettings,
   setBetStatusAcrossGroup,
   startNewSeason,
   updateGroup,
@@ -96,7 +99,15 @@ export default function GroupManagementModal({
 
   const [groupName, setGroupName] = useState(group.name);
   const [groupDescription, setGroupDescription] = useState(group.description);
-  const [maxBets, setMaxBets] = useState(String(group.settings.maxBets));
+  // Reglas: hasta 14 días antes del cierre se aplican ya (o si nadie tiene
+  // lista todavía); después, a la temporada siguiente. Lo decide el servidor.
+  const anyList = Object.values(group.members ?? {}).some((m) => m.betCount > 0);
+  const lockAt = new Date(group.deadline.getTime() - 14 * 86400000);
+  const rulesNow = listsOpen(group) && (Date.now() < lockAt.getTime() || !anyList);
+  const rulesSeason = rulesNow ? group.season : group.season + 1;
+  const savedRules = normalizeRuleSet(!rulesNow && group.nextSettings ? group.nextSettings : group.settings);
+  const [ruleSet, setRuleSet] = useState<RuleSet>(savedRules);
+  const [rulesConfirm, setRulesConfirm] = useState<{ lists: number; removed: number } | null>(null);
   const [deadline, setDeadline] = useState(toDateInputValue(group.deadline));
   const [busy, setBusy] = useState(false);
 
@@ -178,12 +189,42 @@ export default function GroupManagementModal({
     }
   };
 
-  const handleSaveChanges = async () => {
-    const parsedMax = parseInt(maxBets, 10);
-    if (!groupName.trim()) return toast.error("El nombre es obligatorio");
-    if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 100) {
-      return toast.error("El máximo de apuestas debe estar entre 1 y 100");
+  const applyRules = async () => {
+    setRulesConfirm(null);
+    const ok = await run(
+      async () => {
+        const r = await saveGroupSettings(group.id, ruleSet);
+        if (r.removed) toast(`${r.removed} ${r.removed === 1 ? "famoso pasa" : "famosos pasan"} a fantasma en ${r.affectedLists} ${r.affectedLists === 1 ? "lista" : "listas"}.`);
+        return r;
+      },
+      rulesNow ? "Reglas guardadas" : `Reglas guardadas para la temporada ${rulesSeason}`,
+      "No se pudieron guardar las reglas"
+    );
+    if (ok) await reloadGroups();
+  };
+
+  const handleSaveRules = async () => {
+    const errs = validateRuleSet(ruleSet);
+    if (errs.length) return toast.error(errs[0].message);
+    if (!rulesNow) return applyRules();
+    setBusy(true);
+    try {
+      // Primero se simula: si alguien va a perder famosos, se pide confirmación
+      const preview = await saveGroupSettings(group.id, ruleSet, true);
+      setBusy(false);
+      if (preview.target === "current" && preview.affectedLists > 0) {
+        setRulesConfirm({ lists: preview.affectedLists, removed: preview.removed });
+      } else {
+        await applyRules();
+      }
+    } catch (err) {
+      setBusy(false);
+      toast.error(errorMessage(err, "No se pudieron guardar las reglas"));
     }
+  };
+
+  const handleSaveChanges = async () => {
+    if (!groupName.trim()) return toast.error("El nombre es obligatorio");
     if (!deadline) return toast.error("Elige una fecha límite");
     if (open && deadlineFromInput(deadline, cap) > cap) {
       return toast.error(`La fecha límite no puede pasar del 1 de febrero de ${group.season}`);
@@ -198,7 +239,6 @@ export default function GroupManagementModal({
           name: groupName,
           description: groupDescription,
           deadline: deadlineFromInput(deadline, cap),
-          settings: { maxBets: parsedMax },
         }),
       "Cambios guardados",
       "No se pudieron guardar los cambios"
@@ -337,19 +377,6 @@ export default function GroupManagementModal({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="flex flex-col justify-between">
-                        <Label htmlFor="max-bets">Máximo de Apuestas</Label>
-                        <Input
-                          id="max-bets"
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={maxBets}
-                          disabled={!open}
-                          onChange={(e) => setMaxBets(e.target.value)}
-                          className="mt-2"
-                        />
-                      </div>
-                      <div className="flex flex-col justify-between">
                         <Label htmlFor="deadline">
                           Fecha límite (máx. 1 feb {group.season})
                         </Label>
@@ -373,6 +400,33 @@ export default function GroupManagementModal({
                       className="w-full sm:w-auto"
                     >
                       {busy ? "Guardando..." : "Guardar Cambios"}
+                    </Button>
+                  </div>
+
+                  <div className="space-y-4 border-t border-border pt-6">
+                    <h3 className="text-lg font-semibold">Lista y reglas de edad</h3>
+                    <p className="text-sm text-muted-foreground">
+                      {rulesNow ? (
+                        <>
+                          Los cambios se aplican ya a la temporada {group.season}. Si una lista deja de
+                          cumplirlas, pierde a los últimos que sobren (pasan a fantasmas y su dueño recibe un
+                          aviso). Se pueden cambiar hasta el {formatDate(lockAt)}.
+                        </>
+                      ) : (
+                        <>
+                          Las reglas de {group.season} ya no se pueden tocar
+                          {open ? " (faltan menos de dos semanas para el cierre)" : ""}. Lo que guardes aquí
+                          se aplicará en la temporada {rulesSeason}.
+                        </>
+                      )}
+                    </p>
+                    <AgeRulesEditor value={ruleSet} onChange={setRuleSet} season={rulesSeason} />
+                    <Button
+                      onClick={handleSaveRules}
+                      disabled={busy || sameRuleSet(ruleSet, savedRules) || validateRuleSet(ruleSet).length > 0}
+                      className="w-full sm:w-auto"
+                    >
+                      {busy ? "Guardando..." : rulesNow ? "Guardar reglas" : `Guardar para ${rulesSeason}`}
                     </Button>
                   </div>
                 </div>
@@ -698,6 +752,24 @@ export default function GroupManagementModal({
       </Dialog>
 
       {/* Kick Member Dialog */}
+      <AlertDialog open={!!rulesConfirm} onOpenChange={(o) => !o && setRulesConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Cambiar las reglas?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Con las reglas nuevas {rulesConfirm?.lists === 1 ? "una lista deja" : `${rulesConfirm?.lists} listas dejan`} de
+              cumplir. {rulesConfirm?.removed === 1 ? "Se quitará 1 famoso (el último" : `Se quitarán ${rulesConfirm?.removed} famosos (los últimos`} que
+              se añadieron de los que sobran). Pasarán a fantasmas: sus dueños verán un aviso y podrán
+              recuperarlos si dejan hueco.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={applyRules}>Cambiar reglas</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog
         open={!!memberToKick}
         onOpenChange={(open) => !open && setMemberToKick(null)}

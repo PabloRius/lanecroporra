@@ -1,5 +1,6 @@
 "use client";
 
+import { ListNotices } from "@/components/list-notices";
 import { useAuth } from "@/providers/auth-provider";
 import { SidebarProvider } from "@/providers/sidebar-provider";
 import { Loader2 } from "lucide-react";
@@ -26,5 +27,10 @@ export function DashboardShell({
     );
   }
 
-  return <SidebarProvider>{children}</SidebarProvider>;
+  return (
+    <SidebarProvider>
+      {children}
+      <ListNotices />
+    </SidebarProvider>
+  );
 }

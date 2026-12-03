@@ -1,6 +1,8 @@
 "use client";
 
 import { BetRow } from "@/components/group/bet-row";
+import { GhostList, rejectedAtClose, RulesSummary } from "@/components/group/list-extras";
+import { ageAllowed, ageOn, cannotAdd, normalizeRuleSet, placeInDrawers } from "@/lib/age-rules";
 import { Input } from "@/components/ui/input";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDate, getTimeLeft } from "@/lib/dates";
@@ -8,8 +10,9 @@ import { getGroupById, saveList } from "@/lib/firestore/groups";
 import { getPopularity, Popularity } from "@/lib/firestore/stats";
 import { listsEditable, listsOpen, seasonListsOpenAt } from "@/lib/season";
 import { cn } from "@/lib/utils";
-import { searchPeople, WikiPerson } from "@/lib/wikidata";
+import { getBirthDates, searchPeople, WikiPerson } from "@/lib/wikidata";
 import { BetDoc } from "@/models/Bet";
+import { GhostBet } from "@/models/List";
 import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import {
@@ -24,7 +27,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 export default function EditListPage({
@@ -40,6 +43,7 @@ export default function EditListPage({
     undefined
   );
   const [bets, setBets] = useState<BetDoc[]>([]);
+  const [ghosts, setGhosts] = useState<GhostBet[]>([]);
   const [hasChanges, setHasChanges] = useState(false);
   const [saving, setSaving] = useState(false);
   // Solo sirve para re-renderizar el contador cada minuto
@@ -64,7 +68,23 @@ export default function EditListPage({
         if (cancelled) return;
         setGroupData(data);
         const mine = data?.members?.[currentUser.uid];
-        if (mine) setBets(mine.list.bets);
+        if (!mine) return;
+        setBets(mine.list.bets);
+        setGhosts(mine.list.ghosts ?? []);
+        // Apuestas antiguas sin fecha de nacimiento: se completan con Wikidata
+        const missing = mine.list.bets.filter((b) => b.birthDate === undefined).map((b) => b.wikidataId);
+        if (missing.length) {
+          getBirthDates(missing)
+            .then((dates) => {
+              if (cancelled) return;
+              setBets((prev) =>
+                prev.map((b) =>
+                  b.birthDate === undefined ? { ...b, birthDate: dates[b.wikidataId] ?? null } : b
+                )
+              );
+            })
+            .catch((err) => console.warn("No se pudieron completar las edades", err));
+        }
       })
       .catch((err) => {
         console.error(err);
@@ -113,10 +133,14 @@ export default function EditListPage({
   }, [debouncedSearch]);
 
   const maxBets = groupData?.settings.maxBets ?? 0;
+  const season = groupData?.season ?? new Date().getFullYear();
+  const ruleSet = useMemo(() => normalizeRuleSet(groupData?.settings), [groupData]);
+  const hasRules = ruleSet.rules.length > 0;
+  const whyNot = (p: Pick<BetDoc, "wikidataId" | "name" | "birthDate">) => cannotAdd(bets, p, ruleSet, season);
 
   const addBet = (person: WikiPerson) => {
-    if (bets.length >= maxBets) return;
-    if (bets.some((b) => b.wikidataId === person.wikidataId)) return;
+    const reason = whyNot(person);
+    if (reason) return toast.error(reason);
     setBets((prev) => [
       ...prev,
       {
@@ -125,23 +149,43 @@ export default function EditListPage({
         wikidataId: person.wikidataId,
         snippet: person.snippet,
         age: person.age,
+        birthDate: person.birthDate,
         status: "alive",
         diedAt: null,
       },
     ]);
+    setGhosts((prev) => prev.filter((g) => g.wikidataId !== person.wikidataId));
     setHasChanges(true);
   };
 
-  const removeBet = (index: number) => {
-    setBets((prev) => prev.filter((_, i) => i !== index));
+  const removeBet = (wikidataId: string) => {
+    setBets((prev) => prev.filter((b) => b.wikidataId !== wikidataId));
     setHasChanges(true);
   };
+
+  const restoreGhost = (g: GhostBet) => {
+    if (whyNot(g)) return;
+    const { reason: _r, removedAt: _t, ...bet } = g;
+    void _r;
+    void _t;
+    setBets((prev) => [...prev, bet]);
+    setGhosts((prev) => prev.filter((x) => x.wikidataId !== g.wikidataId));
+    setHasChanges(true);
+  };
+
+  const discardGhost = (g: GhostBet) => {
+    setGhosts((prev) => prev.filter((x) => x.wikidataId !== g.wikidataId));
+    setHasChanges(true);
+  };
+
+  const placed = useMemo(() => placeInDrawers(bets, ruleSet, season), [bets, ruleSet, season]);
+  const invalid = placed.overflow.length > 0 || bets.length > maxBets;
 
   const handleSave = async () => {
     if (!currentUser) return;
     setSaving(true);
     try {
-      await saveList(groupId, currentUser.uid, bets);
+      await saveList(groupId, currentUser.uid, bets, ghosts);
       setHasChanges(false);
       toast.success("Lista guardada");
       router.push(`/dashboard/${groupId}`);
@@ -207,7 +251,7 @@ export default function EditListPage({
           {open ? (
             <button
               onClick={handleSave}
-              disabled={!hasChanges || saving}
+              disabled={!hasChanges || saving || invalid}
               className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -247,38 +291,61 @@ export default function EditListPage({
                 ? "Busca a tus candidatos y añádelos aquí."
                 : notYet
                 ? `Las listas de ${groupData.season} se abren el ${formatDate(seasonListsOpenAt(groupData.season))}.`
+                : rejectedAtClose(bets, ghosts)
+                ? "Tu lista tenía errores al cerrar y no fue admitida."
                 : "No enviaste lista."}
             </p>
           ) : open ? (
-            <ul className="border-y-2 border-ink bg-card">
-              {bets.map((bet, index) => (
-                <li
-                  key={bet.wikidataId}
-                  className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0"
-                >
-                  <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">
-                    {index + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className={cn("truncate font-medium", bet.status === "deceased" && "text-blood line-through")}>
-                      {bet.name}
+            <div className="space-y-4">
+              {placed.drawers.map((d) => (
+                <div key={d.label}>
+                  {hasRules && (
+                    <p className="kicker mb-1 flex justify-between">
+                      <span>{d.label}</span>
+                      <span className="num">
+                        {d.people.length}/{d.slots}
+                      </span>
                     </p>
-                    <p className="truncate text-xs text-muted-foreground first-letter:uppercase">
-                      {bet.snippet}
-                      {bet.age != null && ` · ${bet.age} años`}
-                      {bet.status === "deceased" && " · ya ha fallecido, cámbialo"}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => removeBet(index)}
-                    aria-label={`Quitar a ${bet.name}`}
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-blood"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </li>
+                  )}
+                  <ul className="border-y-2 border-ink bg-card">
+                    {d.people.map((bet) => (
+                      <EditableRow
+                        key={bet.wikidataId}
+                        bet={bet}
+                        season={season}
+                        onRemove={() => removeBet(bet.wikidataId)}
+                      />
+                    ))}
+                    {hasRules &&
+                      Array.from({ length: d.slots - d.people.length }).map((_, i) => (
+                        <li
+                          key={`empty${i}`}
+                          className="border-b border-dashed border-border px-3 py-2.5 text-sm italic text-muted-foreground last:border-b-0"
+                        >
+                          {d.under === null ? "Hueco libre (cualquier edad)" : `Hueco libre (menores de ${d.under})`}
+                        </li>
+                      ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+              {placed.overflow.length > 0 && (
+                <div className="border-2 border-blood p-3">
+                  <p className="text-sm font-semibold text-blood">
+                    Estos no caben con las reglas del grupo. Quita a alguien para poder guardar:
+                  </p>
+                  <ul className="mt-2">
+                    {placed.overflow.map((bet) => (
+                      <EditableRow
+                        key={bet.wikidataId}
+                        bet={bet}
+                        season={season}
+                        onRemove={() => removeBet(bet.wikidataId)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           ) : (
             <ul className="border-y-2 border-ink bg-card px-3">
               {bets.map((bet, i) => (
@@ -286,6 +353,16 @@ export default function EditListPage({
               ))}
             </ul>
           )}
+
+          <GhostList
+            ghosts={ghosts}
+            season={season}
+            cannotRestore={open ? whyNot : undefined}
+            onRestore={open ? restoreGhost : undefined}
+            onDiscard={open ? discardGhost : undefined}
+          />
+
+          <RulesSummary group={groupData} className="mt-6" />
 
           <p className="mt-4 text-sm text-muted-foreground">
             {open ? (
@@ -307,7 +384,8 @@ export default function EditListPage({
           <section className="lg:sticky lg:top-20 lg:self-start">
             <h2 className="mb-1 text-2xl font-black">Buscar famosos</h2>
             <p className="mb-3 text-sm text-muted-foreground">
-              Resultados de Wikidata. Solo se pueden elegir personas vivas.
+              Resultados de Wikidata. Solo personas vivas de entre 16 y 110 años; la edad cuenta a 1 de
+              enero de {season}.
             </p>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -326,9 +404,13 @@ export default function EditListPage({
             <div className="mt-3 max-h-[60vh] overflow-y-auto">
               {suggestions.length > 0 ? (
                 <ul className="border-t border-ink">
-                  {suggestions.map((person) => {
+                  {suggestions
+                    .filter((person) => ageAllowed(ageOn(person.birthDate, season)))
+                    .map((person) => {
                     const inList = bets.some((b) => b.wikidataId === person.wikidataId);
-                    const canAdd = person.isAlive && !full && !inList;
+                    const reason = person.isAlive ? whyNot(person) : "Ya ha fallecido.";
+                    const canAdd = !reason;
+                    const ageThen = ageOn(person.birthDate, season);
                     return (
                       <li key={person.id} className="border-b border-border">
                         <button
@@ -346,9 +428,15 @@ export default function EditListPage({
                             </p>
                             <p className="truncate text-xs text-muted-foreground first-letter:uppercase">
                               {person.snippet}
-                              {person.age != null && ` · ${person.age} años`}
-                              {!person.isAlive && " · fallecido/a"}
+                              {person.isAlive
+                                ? ageThen !== null
+                                  ? ` · ${ageThen} años a 1 ene`
+                                  : " · edad desconocida"
+                                : " · fallecido/a"}
                             </p>
+                            {reason && !inList && person.isAlive && !full && (
+                              <p className="mt-0.5 text-xs text-blood">{reason}</p>
+                            )}
                             {popularity?.counts[person.wikidataId] ? (
                               <p className="kicker mt-0.5 !text-blood">
                                 Elegido en {popularity.counts[person.wikidataId]}{" "}
@@ -385,5 +473,38 @@ export default function EditListPage({
         )}
       </div>
     </div>
+  );
+}
+
+function EditableRow({
+  bet,
+  season,
+  onRemove,
+}: {
+  bet: BetDoc;
+  season: number;
+  onRemove: () => void;
+}) {
+  const age = bet.birthDate === undefined ? bet.age ?? null : ageOn(bet.birthDate, season);
+  return (
+    <li className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <p className={cn("truncate font-medium", bet.status === "deceased" && "text-blood line-through")}>
+          {bet.name}
+        </p>
+        <p className="truncate text-xs text-muted-foreground first-letter:uppercase">
+          {bet.snippet}
+          {age !== null ? ` · ${age} años` : bet.birthDate === null ? " · edad desconocida" : ""}
+          {bet.status === "deceased" && " · ya ha fallecido, cámbialo"}
+        </p>
+      </div>
+      <button
+        onClick={onRemove}
+        aria-label={`Quitar a ${bet.name}`}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-blood"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </li>
   );
 }

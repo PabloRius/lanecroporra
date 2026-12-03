@@ -1,3 +1,4 @@
+import { normalizeRuleSet, trimList, validateRuleSet, type RuleSet } from "@/lib/age-rules";
 import { toDate } from "@/lib/dates";
 import { betScores, computePoints } from "@/lib/scoring";
 import {
@@ -23,12 +24,13 @@ import {
   UpdateGroupDoc,
 } from "@/models/Group";
 import { InviteDoc } from "@/models/Invite";
-import { StoredListDoc } from "@/models/List";
+import { GhostBet, StoredListDoc } from "@/models/List";
 import { UserDoc } from "@/models/User";
 import {
   arrayRemove,
   arrayUnion,
   collection,
+  deleteField,
   doc,
   DocumentData,
   getDoc,
@@ -39,7 +41,7 @@ import {
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
-import { db } from "../firebase/clientApp";
+import { auth, db } from "../firebase/clientApp";
 import { generateInvite } from "./invites";
 import { resolveUserId } from "./users";
 
@@ -78,6 +80,7 @@ function buildMember(
   hidden: boolean
 ): MemberDoc {
   const bets = hidden ? [] : storedList?.bets ?? [];
+  const ghosts = hidden ? [] : storedList?.ghosts ?? [];
   const points = typeof raw.points === "number" ? raw.points : 0;
   return {
     role: raw.role,
@@ -86,7 +89,7 @@ function buildMember(
     points,
     betCount:
       typeof raw.betCount === "number" ? raw.betCount : storedList?.bets?.length ?? 0,
-    list: { bets, points },
+    list: { bets, ghosts, points },
     listHidden: hidden,
   };
 }
@@ -228,9 +231,12 @@ export async function createGroup(input: {
   name: string;
   description: string;
   deadline: Date;
-  settings: { maxBets: number };
+  settings: RuleSet;
   creatorId: string;
 }): Promise<{ groupId: string }> {
+  const settings = normalizeRuleSet(input.settings);
+  const ruleErrors = validateRuleSet(settings);
+  if (ruleErrors.length) throw new Error(ruleErrors[0].message);
   const userRef = doc(db, "users", input.creatorId);
   const userSnap = await getDoc(userRef);
   if (!userSnap.exists()) throw new Error("El usuario no existe");
@@ -266,7 +272,10 @@ export async function createGroup(input: {
     status: "draft",
     season,
     deadline: input.deadline,
-    settings: { maxBets: Math.round(input.settings.maxBets) },
+    // Sin reglas no se escribe el campo (compatible con las reglas de Firestore anteriores)
+    settings: settings.rules.length
+      ? { maxBets: settings.maxBets, rules: settings.rules }
+      : { maxBets: settings.maxBets },
     createdAt: new Date(),
     activityLog: [
       logEntry(`Grupo ${name} creado por ${creatorName}`),
@@ -308,7 +317,6 @@ export async function updateGroup(groupId: string, data: UpdateGroupDoc) {
       update.deadline = data.deadline;
       update.season = group.season; // grupos antiguos sin el campo
     }
-    update.settings = { maxBets: Math.round(data.settings.maxBets) };
   }
   await updateDoc(doc(db, "groups", groupId), update);
 
@@ -381,7 +389,33 @@ export async function deleteGroup(
 // Listas
 // ---------------------------------------------------------------------------
 
-export async function saveList(groupId: string, userId: string, bets: BetDoc[]) {
+/**
+ * Cambia tamaño y reglas de edad (lo hace el servidor, porque puede tener que
+ * quitar gente de las listas de otros). `dryRun` devuelve el efecto sin guardar.
+ */
+export async function saveGroupSettings(
+  groupId: string,
+  settings: RuleSet,
+  dryRun = false
+): Promise<{ target: "current" | "next" | "none"; season: number; affectedLists: number; removed: number }> {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error("Inicia sesión de nuevo.");
+  const res = await fetch(`/api/groups/${groupId}/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ...settings, dryRun }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? "No se pudieron guardar las reglas.");
+  return body;
+}
+
+export async function saveList(
+  groupId: string,
+  userId: string,
+  bets: BetDoc[],
+  ghosts: GhostBet[] = []
+) {
   const group = await loadGroupDoc(groupId);
 
   if (!listsOpen(group)) throw new Error("El plazo para enviar listas ha terminado.");
@@ -395,6 +429,10 @@ export async function saveList(groupId: string, userId: string, bets: BetDoc[]) 
   if (new Set(ids).size !== ids.length) {
     throw new Error("Hay famosos repetidos en la lista.");
   }
+  const { dropped } = trimList(bets, normalizeRuleSet(group.settings), group.season);
+  if (dropped.length) {
+    throw new Error(`Tu lista no cumple las reglas del grupo: sobra ${dropped.map((d) => d.name).join(", ")}.`);
+  }
 
   const listRef = doc(db, "groups", groupId, "lists", userId);
   const memberRef = doc(db, "groups", groupId, "members", userId);
@@ -406,10 +444,18 @@ export async function saveList(groupId: string, userId: string, bets: BetDoc[]) 
     snippet: b.snippet ?? "",
     age: b.age ?? null,
     diedAt: b.diedAt ?? null,
+    ...(b.birthDate !== undefined && { birthDate: b.birthDate }),
   }));
+  const inList = new Set(ids);
+  const cleanGhosts = ghosts.filter((g) => !inList.has(g.wikidataId)).slice(0, 100);
 
   const batch = writeBatch(db);
-  batch.set(listRef, { bets: clean, updatedAt: new Date() });
+  // set() reemplaza el documento: si no hay fantasmas, basta con no escribir el campo
+  batch.set(listRef, {
+    bets: clean,
+    ...(cleanGhosts.length && { ghosts: cleanGhosts }),
+    updatedAt: new Date(),
+  });
   batch.update(memberRef, { betCount: clean.length });
   await batch.commit();
 }
@@ -583,6 +629,7 @@ export async function finalizeGroup(groupId: string) {
     closedAt: gameStart(group),
     finishedAt,
     maxBets: group.settings.maxBets,
+    rules: group.settings.rules ?? [],
     winnerIds,
     standings,
   });
@@ -632,6 +679,7 @@ export async function startNewSeason(groupId: string) {
       closedAt: gameStart(group),
       finishedAt: null,
       maxBets: group.settings.maxBets,
+      rules: group.settings.rules ?? [],
       winnerIds: [],
       standings: players
         .map((m, i) => ({
@@ -656,6 +704,11 @@ export async function startNewSeason(groupId: string) {
     closedAt: null,
     finishedAt: null,
     winnerIds: [],
+    // Reglas guardadas para la temporada siguiente
+    ...(group.nextSettings && {
+      settings: { maxBets: group.nextSettings.maxBets, rules: group.nextSettings.rules ?? [] },
+      nextSettings: deleteField(),
+    }),
     activityLog: arrayUnion(
       logEntry(
         finished

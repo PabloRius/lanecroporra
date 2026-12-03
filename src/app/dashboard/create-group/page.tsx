@@ -1,6 +1,8 @@
 "use client";
 
+import { AgeRulesEditor } from "@/components/group/age-rules-editor";
 import { Input } from "@/components/ui/input";
+import { RuleSet, validateRuleSet } from "@/lib/age-rules";
 import { Textarea } from "@/components/ui/textarea";
 import { deadlineFromInput, toDateInputValue } from "@/lib/dates";
 import { createGroup } from "@/lib/firestore/groups";
@@ -26,7 +28,7 @@ export default function CreateGroup() {
   );
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [maxBets, setMaxBets] = useState(10);
+  const [ruleSet, setRuleSet] = useState<RuleSet>({ maxBets: 10, rules: [] });
   const [deadline, setDeadline] = useState(toDateInputValue(cap));
   const [creating, setCreating] = useState(false);
 
@@ -41,7 +43,7 @@ export default function CreateGroup() {
     ? `No puede ser antes del 1 de enero de ${season}`
     : null;
   const valid =
-    name.trim().length > 0 && maxBets >= 1 && maxBets <= 100 && !deadlineError;
+    name.trim().length > 0 && validateRuleSet(ruleSet).length === 0 && !deadlineError;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +55,7 @@ export default function CreateGroup() {
         description,
         creatorId: currentUser.uid,
         deadline: deadlineDate,
-        settings: { maxBets },
+        settings: ruleSet,
       });
       await reloadGroups();
       router.push(`/dashboard/${groupId}`);
@@ -101,17 +103,7 @@ export default function CreateGroup() {
             />
           </Field>
 
-          <div className="grid gap-6 sm:grid-cols-2">
-            <Field label="Famosos por lista" hint="Entre 1 y 100.">
-              <Input
-                type="number"
-                min={1}
-                max={100}
-                value={maxBets}
-                onChange={(e) => setMaxBets(Number.parseInt(e.target.value) || 0)}
-                className="num h-11 rounded-sm border-2 border-ink bg-card text-base"
-              />
-            </Field>
+          <div>
             <Field
               label="Cierre de listas"
               hint={deadlineError ?? `Entre el 1 de enero y el 1 de febrero de ${season}.`}
@@ -126,6 +118,13 @@ export default function CreateGroup() {
                 className="h-11 rounded-sm border-2 border-ink bg-card text-base"
               />
             </Field>
+          </div>
+
+          <div className="border-t border-ink pt-6">
+            <AgeRulesEditor value={ruleSet} onChange={setRuleSet} season={season} />
+            <p className="mt-3 text-xs text-muted-foreground">
+              Podrás cambiar todo esto hasta dos semanas antes del cierre de listas.
+            </p>
           </div>
 
           <button

@@ -572,3 +572,75 @@ describe("esquelas, velas, perfiles y estadísticas", () => {
     );
   });
 });
+
+describe("reglas de edad, fantasmas y avisos", () => {
+  const rules = [{ kind: "maxOver", age: 90, count: 2 }];
+
+  test("el admin no puede cambiar tamaño ni reglas desde el navegador (lo hace el servidor)", async () => {
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { settings: { maxBets: 10 } }));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { settings: { maxBets: 3, rules } }));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { nextSettings: { maxBets: 5, rules: [] } }));
+    // el resto de ajustes sigue funcionando
+    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { description: "hola" }));
+  });
+
+  test("se puede crear un grupo con reglas (como mucho 6)", async () => {
+    const mk = (id, settings) => {
+      const db = as("carol");
+      const b = writeBatch(db);
+      b.set(doc(db, "groups", id), {
+        id, name: "G", description: "", status: "draft", deadline: future, season: SEASON,
+        creatorId: "carol", createdAt: now, settings, activityLog: [],
+      });
+      b.set(doc(db, "groups", id, "members", "carol"), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+      b.update(doc(db, "users", "carol"), { groups: arrayUnion(id), createdGroupsCount: 1 });
+      return b.commit();
+    };
+    await assertFails(mk("r0", { maxBets: 10, rules: Array(7).fill(rules[0]) }));
+    await assertFails(mk("r1", { maxBets: 10, rules, extra: 1 }));
+    await assertSucceeds(mk("r2", { maxBets: 10, rules }));
+  });
+
+  test("al empezar temporada se aplican las reglas guardadas para ella, y solo esas", async () => {
+    const next = SEASON + 1;
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "groups/g2"), {
+        status: "finalizado", nextSettings: { maxBets: 5, rules },
+      })
+    );
+    const base = {
+      season: next, status: "draft", closedAt: null, finishedAt: null, winnerIds: [],
+      deadline: Timestamp.fromDate(new Date(`${next}-02-01T22:00:00Z`)),
+    };
+    const { deleteField } = await import("firebase/firestore");
+    // reglas distintas a las guardadas: no
+    await assertFails(updateDoc(doc(as("dave"), "groups/g2"), {
+      ...base, settings: { maxBets: 50, rules: [] }, nextSettings: deleteField(),
+    }));
+    // dejar nextSettings sin borrar: no
+    await assertFails(updateDoc(doc(as("dave"), "groups/g2"), { ...base, settings: { maxBets: 5, rules } }));
+    await assertSucceeds(updateDoc(doc(as("dave"), "groups/g2"), {
+      ...base, settings: { maxBets: 5, rules }, nextSettings: deleteField(),
+    }));
+  });
+
+  test("tu lista puede llevar fantasmas", async () => {
+    const mine = doc(as("bob"), "groups/g1/lists/bob");
+    const ghost = { ...bet("Q7"), reason: "rules", removedAt: "2026-12-10T00:00:00Z" };
+    await assertSucceeds(setDoc(mine, { bets: [bet("Q2")], ghosts: [ghost] }));
+    await assertFails(setDoc(mine, { bets: [bet("Q2")], ghosts: [ghost], hack: true }));
+    await assertFails(setDoc(mine, { bets: [], ghosts: Array(101).fill(ghost) }));
+  });
+
+  test("los avisos de listas: el usuario solo puede descartarlos", async () => {
+    const notice = { groupId: "g1", groupName: "g1", season: SEASON, reason: "rules", names: ["X"], at: now };
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "users/bob"), { listNotices: [notice] })
+    );
+    await assertFails(updateDoc(doc(as("bob"), "users/bob"), { listNotices: [notice, notice] }));
+    await assertFails(updateDoc(doc(as("alice"), "users/bob"), { listNotices: [] }));
+    await assertSucceeds(updateDoc(doc(as("bob"), "users/bob"), { listNotices: [] }));
+    // y no puede crearlos de la nada
+    await assertFails(updateDoc(doc(as("carol"), "users/carol"), { listNotices: [notice] }));
+  });
+});

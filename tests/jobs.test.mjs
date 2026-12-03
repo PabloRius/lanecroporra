@@ -23,9 +23,10 @@ process.env.WIKIDATA_API = `http://127.0.0.1:${server.address().port}/w/api.php`
 process.env.UNSUBSCRIBE_SECRET = "secreto-de-prueba";
 
 const { initializeApp } = await import("firebase-admin/app");
-const { getFirestore } = await import("firebase-admin/firestore");
+const { getFirestore, FieldValue } = await import("firebase-admin/firestore");
 const { runDaily } = await import("../src/server/daily.ts");
 const { buildMonthlyDigests } = await import("../src/server/monthly.ts");
+const { applyGroupSettings } = await import("../src/server/settings.ts");
 
 initializeApp({ projectId: "demo-necroporra" });
 const db = getFirestore();
@@ -33,6 +34,14 @@ const at = (s) => new Date(s);
 const run = (now) => runDaily(db, { now: at(now) });
 const get = async (p) => (await db.doc(p).get()).data();
 const bet = (id) => ({ wikidataId: id, name: "Famoso " + id, status: "alive", age: 80 });
+// Persona con `age` años el 1 de enero de 2027
+const born = (age) => `${2026 - age}-06-15`;
+const realBirths = { a: born(95), b: born(60), c: born(92), d: born(70), e: born(91), f: born(93), g: born(50), h: born(96) };
+const pb = (id, age) => ({ wikidataId: id, name: id, status: "alive", birthDate: born(age) });
+const fetcher = async (ids) => Object.fromEntries(ids.filter((i) => i in realBirths).map((i) => [i, realBirths[i]]));
+const settings = (now, actorUid, s, extra = {}) =>
+  applyGroupSettings(db, { groupId: "R", actorUid, settings: s, now: at(now), fetcher, ...extra });
+const names = (list) => list.map((b) => b.wikidataId);
 
 before(async () => {
   const set = (p, d) => db.doc(p).set(d);
@@ -55,6 +64,21 @@ before(async () => {
   });
   await set("groups/B/members/u9", { role: "admin", points: 0, betCount: 0 });
   // Creado antes de las reglas nuevas, con cierre el 31 de diciembre
+  // Grupo con reglas de edad (cierra el 20 de enero)
+  await set("groups/R", {
+    id: "R", name: "Reglas", status: "draft", season: 2027,
+    deadline: at("2027-01-20T22:59:59Z"), createdAt: at("2026-12-02"),
+    settings: { maxBets: 4 }, creatorId: "r1", activityLog: [],
+  });
+  for (const u of ["r1", "r2", "r3"]) {
+    await set(`groups/R/members/${u}`, { role: u === "r1" ? "admin" : "member", points: 0, betCount: 0 });
+    await set(`profiles/${u}`, { displayName: u.toUpperCase() });
+    await set(`users/${u}`, { email: `${u}@x.com`, groups: ["R"], emailOptOut: true });
+  }
+  const { d: _omit, ...noBirth } = pb("d", 70);
+  void _omit;
+  await set("groups/R/lists/r1", { bets: [pb("a", 95), pb("b", 60), pb("c", 92), { ...noBirth }] });
+  await set("groups/R/lists/r2", { bets: [pb("e", 91), pb("f", 93), pb("g", 50)] });
   await set("groups/C", {
     id: "C", name: "Antiguo", status: "draft", season: 2027,
     deadline: at("2026-12-31T22:59:59Z"), createdAt: at("2026-11-20"), creatorId: "u9", activityLog: [],
@@ -69,6 +93,101 @@ test("un plazo antes del 1 de enero se mueve al 1 de febrero", async () => {
 });
 
 after(() => server.close());
+
+test("reglas: solo los admins y solo configuraciones con sentido", async () => {
+  await assert.rejects(settings("2026-12-05T10:00:00Z", "r2", { maxBets: 4, rules: [] }), /administradores/);
+  await assert.rejects(
+    settings("2026-12-05T10:00:00Z", "r1", {
+      maxBets: 4, rules: [{ kind: "maxOver", age: 80, count: 1 }, { kind: "maxOver", age: 90, count: 2 }],
+    }),
+    /no cambia nada/
+  );
+});
+
+test("reglas: la simulación cuenta el efecto sin tocar nada", async () => {
+  const r = await settings("2026-12-05T10:00:00Z", "r1", { maxBets: 4, rules: [{ kind: "maxOver", age: 90, count: 1 }] }, { dryRun: true });
+  assert.deepEqual(r, { target: "current", season: 2027, affectedLists: 2, removed: 2, dryRun: true });
+  assert.equal((await get("groups/R")).settings.rules, undefined);
+  assert.equal((await get("groups/R/lists/r1")).bets.length, 4);
+});
+
+test("reglas: al aplicarlas los que sobran pasan a fantasmas y se avisa", async () => {
+  const r = await settings("2026-12-05T10:00:00Z", "r1", { maxBets: 4, rules: [{ kind: "maxOver", age: 90, count: 1 }] });
+  assert.equal(r.target, "current");
+  const g = await get("groups/R");
+  assert.deepEqual(g.settings, { maxBets: 4, rules: [{ kind: "maxOver", age: 90, count: 1 }] });
+
+  const l1 = await get("groups/R/lists/r1");
+  assert.deepEqual(names(l1.bets), ["a", "b", "d"], "se va el segundo de 90+, no el último");
+  assert.deepEqual(names(l1.ghosts), ["c"]);
+  assert.equal(l1.ghosts[0].reason, "rules");
+  assert.equal(l1.bets[2].birthDate, born(70), "rellena la fecha que faltaba");
+  assert.equal((await get("groups/R/members/r1")).betCount, 3);
+
+  const l2 = await get("groups/R/lists/r2");
+  assert.deepEqual(names(l2.bets), ["e", "g"]);
+  assert.deepEqual(names(l2.ghosts), ["f"]);
+
+  const n1 = (await get("users/r1")).listNotices;
+  assert.equal(n1.length, 1);
+  assert.deepEqual(n1[0].names, ["c"]);
+  assert.equal(n1[0].reason, "rules");
+  assert.equal((await get("users/r3")).listNotices, undefined, "sin lista, sin aviso");
+});
+
+test("reglas: reducir el tamaño quita a los últimos (motivo: tamaño)", async () => {
+  await settings("2026-12-06T10:00:00Z", "r1", { maxBets: 2, rules: [{ kind: "maxOver", age: 90, count: 1 }] });
+  const l1 = await get("groups/R/lists/r1");
+  assert.deepEqual(names(l1.bets), ["a", "b"]);
+  assert.deepEqual(l1.ghosts.map((x) => `${x.wikidataId}:${x.reason}`), ["c:rules", "d:size"]);
+  assert.equal((await get("users/r1")).listNotices.length, 2);
+  const l2 = await get("groups/R/lists/r2");
+  assert.deepEqual(names(l2.bets), ["e", "g"], "ya cabía");
+});
+
+test("reglas: a menos de 14 días del cierre se guardan para la temporada siguiente", async () => {
+  const s = { maxBets: 3, rules: [{ kind: "minUnder", age: 70, count: 1 }] };
+  const r = await settings("2027-01-10T10:00:00Z", "r1", s);
+  assert.equal(r.target, "next");
+  assert.equal(r.season, 2028);
+  const g = await get("groups/R");
+  assert.equal(g.settings.maxBets, 2, "la temporada actual no cambia");
+  assert.deepEqual(g.nextSettings, s);
+  // volver a las de ahora borra lo pendiente
+  await settings("2027-01-11T10:00:00Z", "r1", { maxBets: 2, rules: [{ kind: "maxOver", age: 90, count: 1 }] });
+  assert.equal((await get("groups/R")).nextSettings, undefined);
+  await settings("2027-01-12T10:00:00Z", "r1", s);
+});
+
+test("al cerrar se rehacen las edades con Wikidata y se quita lo que no cumple", async () => {
+  // r2 hace trampa: dice que "h" tiene 36 años (tiene 96)
+  await db.doc("groups/R/lists/r2").update({
+    bets: [pb("e", 91), { ...pb("h", 36) }],
+  });
+  const s = await runDaily(db, { now: at("2027-01-21T06:00:00Z"), birthDates: fetcher });
+  assert.deepEqual(s.closed, ["Reglas"]);
+  assert.deepEqual(s.trimmed, ["Reglas: r2 (-1)"]);
+  const l2 = await get("groups/R/lists/r2");
+  assert.deepEqual(names(l2.bets), ["e"]);
+  assert.equal(l2.ghosts.find((x) => x.wikidataId === "h").reason, "close");
+  assert.equal(l2.ghosts.find((x) => x.wikidataId === "h").birthDate, born(96));
+  assert.equal((await get("groups/R/members/r2")).betCount, 1);
+  assert.equal((await get("users/r2")).listNotices.at(-1).reason, "close");
+  assert.equal((await get("groups/R")).closeCheckedSeason, 2027);
+
+  const again = await runDaily(db, { now: at("2027-01-22T06:00:00Z"), birthDates: fetcher });
+  assert.deepEqual(again.trimmed, [], "solo se revisa una vez");
+});
+
+test("si Wikidata falla al cerrar, se reintenta al día siguiente sin romper nada", async () => {
+  await db.doc("groups/R").update({ closeCheckedSeason: FieldValue.delete() });
+  const failing = async () => { throw new Error("caído"); };
+  const s = await runDaily(db, { now: at("2027-01-23T06:00:00Z"), birthDates: failing });
+  assert.deepEqual(s.trimmed, []);
+  assert.equal((await get("groups/R")).closeCheckedSeason, undefined);
+  await runDaily(db, { now: at("2027-01-24T06:00:00Z"), birthDates: fetcher });
+  assert.equal((await get("groups/R")).closeCheckedSeason, 2027);
+});
 
 test("el plazo cierra solo y una muerte nueva queda pendiente", async () => {
   deaths.Q1 = "+2027-03-10T00:00:00Z"; // después del cierre: puntúa
@@ -112,7 +231,12 @@ test("repetir la tarea no cambia nada (idempotente)", async () => {
 
 test("el 1 de diciembre el grupo pasa a 2028 y 2027 sigue puntuando", async () => {
   const s = await run("2027-12-01T06:00:00Z");
-  assert.deepEqual(s.rolled, ["Grupo A (2027 → 2028)"]);
+  assert.deepEqual(s.rolled.sort(), ["Grupo A (2027 → 2028)", "Reglas (2027 → 2028)"]);
+  // Las reglas guardadas para 2028 se aplican al empezarla
+  const r = await get("groups/R");
+  assert.deepEqual(r.settings, { maxBets: 3, rules: [{ kind: "minUnder", age: 70, count: 1 }] });
+  assert.equal(r.nextSettings, undefined);
+  assert.deepEqual((await get("groups/R/seasons/2027")).rules, [{ kind: "maxOver", age: 90, count: 1 }]);
   const g = await get("groups/A");
   assert.equal(g.season, 2028);
   assert.equal(g.status, "draft");

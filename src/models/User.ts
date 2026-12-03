@@ -13,6 +13,14 @@ export interface UserDoc {
   lastDeletedGroupId?: string;
   /** No quiere recibir el resumen mensual por email */
   emailOptOut?: boolean;
+  /** Avisos de famosos quitados de tus listas (los escribe el servidor) */
+  listNotices?: Array<{
+    groupId: string;
+    groupName: string;
+    season: number;
+    reason: "size" | "rules" | "close";
+    names: string[];
+  }>;
 }
 
 /** Documento público profiles/{uid} */

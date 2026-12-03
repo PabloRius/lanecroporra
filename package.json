@@ -12,6 +12,7 @@
     "sync": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sync.mjs",
     "cleanup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/cleanup-groups.mjs",
     "monthly": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/monthly.mjs",
+    "test:unit": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/age-rules.test.mjs",
     "test:jobs": "firebase emulators:exec --only firestore --project demo-necroporra \"node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/jobs.test.mjs\""
   },
   "dependencies": {

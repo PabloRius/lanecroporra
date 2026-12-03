@@ -33,7 +33,15 @@ const faqs: Array<{ q: string; a: string }> = [
   },
   {
     q: "¿Cuántos famosos lleva cada lista?",
-    a: "Lo decide quien crea el grupo: entre 1 y 100. Lo habitual son entre 5 y 15.",
+    a: "Lo decide quien crea el grupo: entre 1 y 100. Lo habitual son entre 5 y 15. Se puede jugar con la lista incompleta.",
+  },
+  {
+    q: "¿Se pueden poner reglas de edad?",
+    a: "Sí. Cada grupo puede limitar cuántos famosos de cierta edad o más lleva cada lista (por ejemplo, máximo 2 de 90 años o más) y reservar huecos para los más jóvenes (por ejemplo, 2 huecos para menores de 70). La edad se cuenta a 1 de enero del año de la temporada. Si Wikidata no sabe la edad de alguien, solo cabe en los huecos de cualquier edad. Solo se puede elegir a gente de entre 16 y 110 años.",
+  },
+  {
+    q: "¿Qué pasa si cambian las reglas con mi lista ya hecha?",
+    a: "Las reglas se pueden cambiar hasta dos semanas antes del cierre. Si tu lista deja de cumplirlas, salen los últimos famosos que añadiste de los que sobran. Se quedan como fantasmas en tu lista, por si quieres recuperarlos en lugar de otro, y verás un aviso al entrar. Al cerrar las listas se vuelven a comprobar las edades con Wikidata y se quita lo que no cumpla.",
   },
   {
     q: "¿Pueden ver mi lista los demás?",

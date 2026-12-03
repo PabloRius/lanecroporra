@@ -1,5 +1,12 @@
 import { Timestamp } from "firebase/firestore";
+import type { AgeRule } from "../lib/age-rules";
 import type { BetDoc } from "./Bet";
+
+/** Tamaño de lista y reglas de edad */
+export interface GroupSettings {
+  maxBets: number;
+  rules?: AgeRule[];
+}
 import { ListDoc } from "./List";
 
 /** Documento groups/{groupId}/members/{uid} */
@@ -43,6 +50,7 @@ export interface SeasonArchive {
   closedAt: Date | null;
   finishedAt: Date | null;
   maxBets: number;
+  rules?: AgeRule[];
   winnerIds: string[];
   standings: Array<{
     uid: string;
@@ -64,9 +72,9 @@ export type GroupDoc = {
   creatorId: string;
   createdAt: Date;
 
-  settings: {
-    maxBets: number;
-  };
+  settings: GroupSettings;
+  /** Cambios guardados para la temporada siguiente (se aplican al empezarla) */
+  nextSettings?: GroupSettings | null;
   inviteLink?: string;
   activityLog: Log[];
   members?: MembersMap;
@@ -82,9 +90,6 @@ export interface UpdateGroupDoc {
   name: string;
   description: string;
   deadline: Date;
-  settings: {
-    maxBets: number;
-  };
 }
 
 /** groups/{groupId}/events/{season_wikidataId}: un fallecimiento confirmado */

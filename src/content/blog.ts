@@ -132,6 +132,7 @@ export const posts: Post[] = [
       "Las reglas básicas de la necroporra y las variantes que usan muchos grupos: puntos por edad, aciertos únicos, comodines y desempates.",
     kicker: "Reglamento",
     date: "2026-12-03",
+    updated: "2026-12-04",
     minutes: 4,
     body: [
       {
@@ -159,7 +160,8 @@ export const posts: Post[] = [
           "**Puntos por edad**: el acierto vale más cuanto más joven era la persona, para premiar el riesgo.",
           "**Acierto único**: un punto extra si nadie más del grupo la llevaba.",
           "**Comodín**: un nombre de tu lista vale doble.",
-          "**Límite de mayores**: como mucho X personas de más de cierta edad por lista.",
+          "**Límite de mayores**: como mucho X personas de cierta edad o más por lista.",
+          "**Huecos para jóvenes**: unos cuantos huecos de la lista solo admiten a menores de cierta edad.",
         ],
       },
       { type: "h2", text: "¿Y si hay empate?" },
@@ -170,7 +172,26 @@ export const posts: Post[] = [
       { type: "h2", text: "Cómo lo hacemos en La Necroporra" },
       {
         type: "p",
-        text: "Usamos la regla clásica. Las listas se hacen del 1 de diciembre al 1 de febrero (cada grupo puede cerrar antes, a partir del 1 de enero) y cada fallecimiento se confirma tras 48 horas en Wikidata para evitar bulos. Tienes todos los detalles en [cómo jugar](/como-jugar).",
+        text: "Usamos la regla clásica: un punto por fallecimiento. Las listas se hacen del 1 de diciembre al 1 de febrero (cada grupo puede cerrar antes, a partir del 1 de enero) y cada fallecimiento se confirma tras 48 horas en Wikidata para evitar bulos.",
+      },
+      { type: "h2", text: "Reglas de edad: los cajones" },
+      {
+        type: "p",
+        text: "Cada grupo puede añadir reglas de edad, y la lista queda dividida en **cajones**. Con una regla de **máximo 2 personas de 90 años o más**, una lista de 10 tiene 8 huecos para menores de 90 y 2 de cualquier edad. Si además se reservan **2 huecos para menores de 70**, quedan tres cajones: 2 para menores de 70, 6 para menores de 90 y 2 de cualquier edad. Los huecos reservados se pueden dejar vacíos, pero no ocupar con otros.",
+      },
+      {
+        type: "ul",
+        items: [
+          "**La edad se cuenta a 1 de enero** del año de la temporada, igual para todos y durante todo el año. Quien cumple 90 el 1 de enero ya cuenta como de 90.",
+          "**Edad desconocida**: si Wikidata no tiene la fecha de nacimiento, solo cabe en los huecos de cualquier edad.",
+          "**Solo de 16 a 110 años**: fuera de ese rango no se puede elegir a nadie.",
+          "**Cambios de reglas** hasta dos semanas antes del cierre. Si una lista deja de cumplirlas, salen los últimos famosos añadidos que sobran y se quedan como **fantasmas**, por si su dueño quiere recuperarlos en lugar de otro.",
+          "**Al cerrar** se comprueban las edades otra vez con Wikidata. Lo que no cumpla queda fuera, y si una lista se queda vacía, ese jugador no participa esa temporada.",
+        ],
+      },
+      {
+        type: "p",
+        text: "Tienes todos los detalles en [cómo jugar](/como-jugar).",
       },
       { type: "cta" },
     ],
