@@ -12,6 +12,15 @@ export const dynamic = "force-dynamic";
  * GET no cambia nada (los escáneres de enlaces de los correos hacen GET).
  */
 export async function POST(req: Request) {
+  try {
+    return await unsubscribe(req);
+  } catch (err) {
+    console.error("[unsubscribe]", err);
+    return NextResponse.json({ error: "Error en el servidor" }, { status: 500 });
+  }
+}
+
+async function unsubscribe(req: Request) {
   if (!serverConfigured()) return NextResponse.json({ error: "No configurado" }, { status: 503 });
 
   const url = new URL(req.url);

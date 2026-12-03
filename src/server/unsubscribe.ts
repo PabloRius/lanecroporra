@@ -1,10 +1,21 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-// Firma del enlace de baja: así nadie puede dar de baja a otro cambiando el id
+// Firma del enlace de baja: así nadie puede dar de baja a otro cambiando el id.
+// Si no hay un secreto propio, se deriva de la clave privada de la cuenta de
+// servicio (siempre está en el servidor y nunca sale de él).
 function secret() {
   const s = process.env.UNSUBSCRIBE_SECRET || process.env.CRON_SECRET;
-  if (!s) throw new Error("Falta UNSUBSCRIBE_SECRET (o CRON_SECRET)");
-  return s;
+  if (s) return s;
+  const sa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (sa) {
+    try {
+      const key = JSON.parse(sa).private_key as string;
+      if (key) return createHash("sha256").update(`necroporra-baja:${key}`).digest("hex");
+    } catch {
+      /* JSON mal pegado: lo dirá adminDb() con un mensaje más claro */
+    }
+  }
+  throw new Error("Falta UNSUBSCRIBE_SECRET (o CRON_SECRET) en las variables de entorno.");
 }
 
 export function unsubscribeToken(uid: string): string {

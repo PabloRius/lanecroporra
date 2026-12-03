@@ -14,7 +14,15 @@ function init() {
   if (process.env.FIRESTORE_EMULATOR_HOST) {
     initializeApp({ projectId });
   } else if (sa) {
-    initializeApp({ credential: cert(JSON.parse(sa)), projectId });
+    let parsed: Record<string, string>;
+    try {
+      parsed = JSON.parse(sa);
+    } catch {
+      throw new Error(
+        "FIREBASE_SERVICE_ACCOUNT no es un JSON válido: pega el contenido completo del archivo de la cuenta de servicio."
+      );
+    }
+    initializeApp({ credential: cert(parsed), projectId: parsed.project_id || projectId });
   } else {
     initializeApp({ credential: applicationDefault(), projectId });
   }

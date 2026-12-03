@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-async function handle(req: Request) {
+async function run(req: Request) {
   if (!serverConfigured()) {
     return NextResponse.json({ error: "Falta FIREBASE_SERVICE_ACCOUNT." }, { status: 503 });
   }
@@ -53,6 +53,17 @@ async function handle(req: Request) {
     sent,
     log: lines,
   });
+}
+
+// Si algo falla, devolver el motivo (lo ve el admin en el panel y queda en los logs)
+async function handle(req: Request) {
+  try {
+    return await run(req);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[${new URL(req.url).pathname}]`, err);
+    return NextResponse.json({ error: `Error en el servidor: ${message}` }, { status: 500 });
+  }
 }
 
 export const GET = handle;
