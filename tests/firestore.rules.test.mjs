@@ -52,13 +52,19 @@ beforeEach(async () => {
     await user("dave", { groups: ["g2"], createdGroupsCount: 1 });
     await user("root", { role: "admin" });
 
-    const group = (id, creator, status, inviteLink) =>
+    // g1 sin `season` (como un grupo antiguo): así los tests de edición no
+    // dependen de la fecha en que se ejecuten.
+    const group = (id, creator, status, inviteLink, season = SEASON) =>
       setDoc(doc(db, "groups", id), {
-        id, name: id, description: "", status, deadline: future, season: SEASON,
+        id, name: id, description: "", status, deadline: future,
+        ...(season ? { season } : {}),
         creatorId: creator, createdAt: now, settings: { maxBets: 3 },
         activityLog: [], inviteLink,
       });
-    await group("g1", "alice", "draft", "inv1");
+    await group("g1", "alice", "draft", "inv1", null);
+    await group("g3", "alice", "draft", "inv3", 2100);
+    await setDoc(doc(db, "groups", "g3", "members", "alice"), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+    await setDoc(doc(db, "groups", "g3", "members", "bob"), { role: "member", joinedAt: now, points: 0, betCount: 0 });
     await group("g2", "dave", "activo", "inv2");
     await setDoc(doc(db, "invites", "inv1"), { groupId: "g1", createdBy: "alice", createdAt: now });
     await setDoc(doc(db, "invites", "inv2"), { groupId: "g2", createdBy: "dave", createdAt: now });
@@ -414,9 +420,11 @@ describe("plazos y temporadas", () => {
 
   test("la fecha límite no puede pasar del 1 de febrero", async () => {
     const late = Timestamp.fromDate(new Date(`${SEASON}-02-10T12:00:00Z`));
-    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { deadline: late }));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { deadline: late, season: SEASON }));
+    const early = Timestamp.fromDate(new Date(`${SEASON - 1}-12-20T12:00:00Z`));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { deadline: early, season: SEASON }));
     const ok = Timestamp.fromDate(new Date(`${SEASON}-02-01T20:00:00Z`));
-    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { deadline: ok }));
+    await assertSucceeds(updateDoc(doc(as("alice"), "groups/g1"), { deadline: ok, season: SEASON }));
   });
 
   test("no se puede crear un grupo con plazo vencido o más allá del tope", async () => {
@@ -469,5 +477,98 @@ describe("plazos y temporadas", () => {
     const { collectionGroup, getDocs: gd } = await import("firebase/firestore");
     await assertSucceeds(gd(collectionGroup(as("root"), "seasons")));
     await assertFails(gd(collectionGroup(as("bob"), "seasons")));
+  });
+});
+
+describe("ventanas de la temporada", () => {
+  test("antes del 1 de diciembre no se pueden hacer listas (pero sí unirse)", async () => {
+    await assertFails(setDoc(doc(as("bob"), "groups/g3/lists/bob"), { bets: [bet("Q1")] }));
+    await assertFails(updateDoc(doc(as("bob"), "groups/g3/members/bob"), { betCount: 1 }));
+  });
+
+  test("no se pueden cerrar las listas antes del 1 de enero", async () => {
+    await assertFails(updateDoc(doc(as("alice"), "groups/g3"), { status: "activo", closedAt: now }));
+  });
+
+  test("ni crear un grupo con cierre en diciembre", async () => {
+    const db = as("carol");
+    const b = writeBatch(db);
+    b.set(doc(db, "groups/cy"), {
+      id: "cy", name: "G", description: "", status: "draft", season: SEASON,
+      deadline: Timestamp.fromDate(new Date(`${SEASON - 1}-12-31T12:00:00Z`)),
+      creatorId: "carol", createdAt: now, settings: { maxBets: 10 }, activityLog: [],
+    });
+    b.set(doc(db, "groups/cy/members/carol"), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+    b.update(doc(db, "users/carol"), { createdGroupsCount: 1 });
+    await assertFails(b.commit());
+  });
+});
+
+describe("esquelas, velas, perfiles y estadísticas", () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "groups/g2/events/e1"), { type: "death", owners: ["bob"], candles: ["dave"] });
+      await setDoc(doc(db, "profiles/bob"), { displayName: "Bob", photoURL: null, career: { totalPoints: 3 } });
+      await setDoc(doc(db, "stats/popularity"), { season: 2026, counts: { Q1: 3 } });
+      await setDoc(doc(db, "deaths/Q1"), { status: "pending" });
+    });
+  });
+
+  test("un miembro solo enciende o apaga su propia vela", async () => {
+    const db = as("bob");
+    await assertSucceeds(updateDoc(doc(db, "groups/g2/events/e1"), { candles: ["dave", "bob"] }));
+    await assertSucceeds(updateDoc(doc(db, "groups/g2/events/e1"), { candles: ["dave"] }));
+    await assertFails(updateDoc(doc(db, "groups/g2/events/e1"), { candles: [] })); // apagar la de otro
+    await assertFails(updateDoc(doc(db, "groups/g2/events/e1"), { candles: ["dave", "carol"] }));
+    await assertFails(updateDoc(doc(db, "groups/g2/events/e1"), { owners: ["bob", "dave"] }));
+    await assertFails(updateDoc(doc(as("carol"), "groups/g2/events/e1"), { candles: ["dave", "carol"] }));
+    await assertFails(getDoc(doc(as("carol"), "groups/g2/events/e1")));
+  });
+
+  test("solo admins crean esquelas a mano", async () => {
+    const ev = { type: "death", owners: [], candles: [] };
+    await assertFails(setDoc(doc(as("bob"), "groups/g2/events/e2"), ev));
+    await assertSucceeds(setDoc(doc(as("dave"), "groups/g2/events/e2"), ev));
+  });
+
+  test("nadie puede inventarse su carrera en el perfil público", async () => {
+    await assertFails(updateDoc(doc(as("bob"), "profiles/bob"), { "career.totalPoints": 99 }));
+    await assertSucceeds(updateDoc(doc(as("bob"), "profiles/bob"), { displayName: "Bobby" }));
+    await assertSucceeds(getDoc(doc(as("carol"), "profiles/bob")));
+  });
+
+  test("estadísticas legibles, muertes pendientes solo para admins", async () => {
+    await assertSucceeds(getDoc(doc(as("carol"), "stats/popularity")));
+    await assertFails(setDoc(doc(as("root"), "stats/popularity"), { counts: {} }));
+    await assertFails(getDoc(doc(as("bob"), "deaths/Q1")));
+    await assertSucceeds(getDoc(doc(as("root"), "deaths/Q1")));
+    await assertFails(setDoc(doc(as("root"), "deaths/Q1"), { status: "confirmed" }));
+  });
+
+  test("cada uno decide si recibe el email mensual", async () => {
+    await assertSucceeds(updateDoc(doc(as("bob"), "users/bob"), { emailOptOut: true }));
+    await assertFails(updateDoc(doc(as("bob"), "users/alice"), { emailOptOut: true }));
+  });
+
+  test("en diciembre un grupo en juego puede pasar ya a la temporada siguiente", async () => {
+    // g2: temporada SEASON en juego. El paso solo vale desde el 1/12/SEASON,
+    // que en el momento del test aún no ha llegado.
+    await assertFails(
+      updateDoc(doc(as("dave"), "groups/g2"), {
+        status: "draft", season: SEASON + 1,
+        deadline: Timestamp.fromDate(new Date(`${SEASON + 1}-02-01T20:00:00Z`)),
+      })
+    );
+    // Un grupo antiguo (temporada de hace años) sí puede
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "groups/g2"), { season: 2020 })
+    );
+    await assertSucceeds(
+      updateDoc(doc(as("dave"), "groups/g2"), {
+        status: "draft", season: SEASON,
+        deadline: Timestamp.fromDate(new Date(`${SEASON}-01-20T12:00:00Z`)),
+      })
+    );
   });
 });

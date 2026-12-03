@@ -3,6 +3,7 @@
 import { getSeasonArchives } from "@/lib/firestore/groups";
 import { MembersMap, SeasonArchive } from "@/models/Group";
 import { Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 type AllTime = {
@@ -100,7 +101,11 @@ export function SeasonHistory({
                 {allTime.map((r, i) => (
                   <tr key={r.uid} className="border-b border-border">
                     <td className="py-2 pr-2 text-muted-foreground">{i + 1}</td>
-                    <td className="py-2 font-sans font-medium">{r.name}</td>
+                    <td className="py-2 font-sans font-medium">
+                      <Link href={`/u/${r.uid}`} className="hover:underline">
+                        {r.name}
+                      </Link>
+                    </td>
                     <td className="py-2 text-right">{r.seasons}</td>
                     <td className="py-2 text-right">{r.wins ? "🏆".repeat(Math.min(r.wins, 3)) + (r.wins > 3 ? `×${r.wins}` : "") : "—"}</td>
                     <td className="py-2 text-right">{r.best}</td>
@@ -127,10 +132,21 @@ export function SeasonHistory({
                 <li key={a.season} className="border-2 border-ink bg-card p-4">
                   <div className="flex items-baseline justify-between">
                     <span className="font-serif text-3xl font-black num">{a.season}</span>
-                    <span className="kicker">{a.standings.length} jugadores</span>
+                    <span className="kicker">
+                      {a.final === false ? "En juego hasta el 31/12" : `${a.standings.length} jugadores`}
+                    </span>
                   </div>
                   <p className="mt-2 text-sm">
-                    {winners.length ? (
+                    {a.final === false ? (
+                      a.standings[0] ? (
+                        <>
+                          Va primero <strong>{names[a.standings[0].uid] ?? a.standings[0].displayName}</strong>{" "}
+                          con {a.standings[0].points} {a.standings[0].points === 1 ? "punto" : "puntos"}
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">Sin jugadores.</span>
+                      )
+                    ) : winners.length ? (
                       <>
                         🏆 <strong>{winners.map((w) => names[w.uid] ?? w.displayName).join(", ")}</strong>{" "}
                         con {winners[0].points} {winners[0].points === 1 ? "punto" : "puntos"}
@@ -139,6 +155,12 @@ export function SeasonHistory({
                       <span className="text-muted-foreground">Nadie sumó puntos.</span>
                     )}
                   </p>
+                  <Link
+                    href={`/dashboard/${groupId}/acta?season=${a.season}`}
+                    className="kicker mt-2 inline-block underline underline-offset-4 hover:text-foreground"
+                  >
+                    Ver acta
+                  </Link>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {(() => {
                       const n = a.standings.reduce((t, s) => t + s.points, 0);

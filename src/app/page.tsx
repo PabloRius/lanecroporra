@@ -1,4 +1,4 @@
-import { seasonDeadlineCap, upcomingSeason } from "@/lib/season";
+import { seasonDeadlineCap, seasonListsOpenAt, upcomingSeason } from "@/lib/season";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
@@ -46,10 +46,10 @@ export default function Home() {
     year: "numeric",
     timeZone: "Europe/Madrid",
   }).format(new Date());
-  const daysLeft = Math.max(
-    0,
-    Math.ceil((deadline.getTime() - Date.now()) / 86400000)
-  );
+  const opensAt = seasonListsOpenAt(season);
+  const notOpenYet = Date.now() < opensAt.getTime();
+  const target = notOpenYet ? opensAt : deadline;
+  const daysLeft = Math.max(0, Math.ceil((target.getTime() - Date.now()) / 86400000));
 
   return (
     <div className="paper flex-1">
@@ -90,18 +90,18 @@ export default function Home() {
 
           {/* Recuadro de plazo */}
           <aside className="esquela self-start bg-card p-6 text-center">
-            <p className="kicker">Cierre de listas</p>
+            <p className="kicker">{notOpenYet ? "Apertura de listas" : "Cierre de listas"}</p>
             <p className="num mt-3 font-serif text-6xl font-black">{daysLeft}</p>
             <p className="text-sm text-muted-foreground">
               {daysLeft === 1 ? "día" : "días"} hasta el
             </p>
             <p className="mt-1 font-serif text-xl font-bold">
-              1 de febrero de {season}
+              {notOpenYet ? `1 de diciembre de ${season - 1}` : `1 de febrero de ${season}`}
             </p>
             <div className="rule-double my-4" />
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Después de esa fecha no se admiten listas nuevas. Sin excepciones,
-              sin prórrogas.
+              Las listas se hacen del 1 de diciembre al 1 de febrero. Después no
+              se admiten listas nuevas. Sin excepciones, sin prórrogas.
             </p>
           </aside>
         </section>

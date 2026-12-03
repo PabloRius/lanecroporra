@@ -1,16 +1,21 @@
 import { toDate } from "@/lib/dates";
-import { computePoints } from "@/lib/scoring";
+import { betScores, computePoints } from "@/lib/scoring";
 import {
   effectiveStatus,
   gameStart,
+  canCloseEarly,
+  listsEditable,
   listsOpen,
   seasonDeadlineCap,
+  seasonEarliestClose,
+  seasonListsOpenAt,
   seasonFromDeadline,
   upcomingSeason,
 } from "@/lib/season";
 import { BetDoc } from "@/models/Bet";
 import {
   GroupDoc,
+  GroupEvent,
   MemberDoc,
   MembersMap,
   SeasonArchive,
@@ -29,13 +34,13 @@ import {
   getDoc,
   getDocs,
   onSnapshot,
+  setDoc,
   Timestamp,
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase/clientApp";
 import { generateInvite } from "./invites";
-import { removeFromRecord, updateRecord } from "./review-record";
 import { resolveUserId } from "./users";
 
 // ---------------------------------------------------------------------------
@@ -63,6 +68,7 @@ export function mapGroup(id: string, data: DocumentData): GroupDoc {
     closedAt: toDate(data.closedAt),
     finishedAt: toDate(data.finishedAt),
     winnerIds: data.winnerIds ?? [],
+    lastEventAt: toDate(data.lastEventAt),
   };
 }
 
@@ -133,6 +139,9 @@ function assertDeadline(deadline: Date, season: number) {
   if (deadline.getTime() > seasonDeadlineCap(season).getTime()) {
     throw new Error(`La fecha límite no puede pasar del 1 de febrero de ${season}.`);
   }
+  if (deadline.getTime() < seasonEarliestClose(season).getTime()) {
+    throw new Error(`La fecha límite no puede ser anterior al 1 de enero de ${season}.`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +208,7 @@ function mapArchive(data: DocumentData): SeasonArchive {
     ...(data as SeasonArchive),
     closedAt: toDate(data.closedAt),
     finishedAt: toDate(data.finishedAt),
+    deadline: toDate(data.deadline),
     standings: data.standings ?? [],
     winnerIds: data.winnerIds ?? [],
   };
@@ -311,29 +321,6 @@ export async function updateGroup(groupId: string, data: UpdateGroupDoc) {
   }
 }
 
-/** Apuestas de todos los miembros que podemos leer (para limpiar el índice). */
-async function readableBets(group: GroupDoc, viewerId: string) {
-  const result: Record<string, BetDoc[]> = {};
-  if (!listsOpen(group)) {
-    const listsSnap = await getDocs(collection(db, "groups", group.id, "lists"));
-    listsSnap.forEach((l) => (result[l.id] = (l.data() as StoredListDoc).bets ?? []));
-  } else {
-    const own = await getDoc(doc(db, "groups", group.id, "lists", viewerId));
-    if (own.exists()) result[viewerId] = (own.data() as StoredListDoc).bets ?? [];
-  }
-  return result;
-}
-
-async function cleanRecordIndex(groupId: string, betsByMember: Record<string, BetDoc[]>) {
-  await Promise.all(
-    Object.entries(betsByMember).flatMap(([memberId, bets]) =>
-      bets.map((b) =>
-        removeFromRecord(b.wikidataId, memberId, groupId).catch(() => undefined)
-      )
-    )
-  );
-}
-
 /**
  * Borra el grupo entero. Lo puede hacer su creador o un admin global
  * (`asGlobalAdmin`), p.ej. para limpiar grupos abandonados.
@@ -353,22 +340,16 @@ export async function deleteGroup(
     getDocs(collection(db, "groups", groupId, "seasons")),
   ]);
 
-  // 1) Índice global (mientras aún tenemos permisos sobre el grupo)
-  const bets = asGlobalAdmin
-    ? await (async () => {
-        const r: Record<string, BetDoc[]> = {};
-        const s = await getDocs(collection(db, "groups", groupId, "lists"));
-        s.forEach((l) => (r[l.id] = (l.data() as StoredListDoc).bets ?? []));
-        return r;
-      })()
-    : await readableBets(group, actorId);
-  await cleanRecordIndex(groupId, bets);
+  const eventsSnap = await getDocs(collection(db, "groups", groupId, "events")).catch(
+    () => null
+  );
 
-  // 2) Listas y miembros (menos el creador, que va al final)
+  // 1) Listas, esquelas y miembros (menos el creador, que va al final)
   const ops: Op[] = [];
   membersSnap.docs.forEach((m) =>
     ops.push((b) => b.delete(doc(db, "groups", groupId, "lists", m.id)))
   );
+  eventsSnap?.docs.forEach((e) => ops.push((b) => b.delete(e.ref)));
   membersSnap.docs
     .filter((m) => m.id !== group.creatorId && m.id !== actorId)
     .forEach((m) => ops.push((b) => b.delete(m.ref)));
@@ -404,6 +385,9 @@ export async function saveList(groupId: string, userId: string, bets: BetDoc[]) 
   const group = await loadGroupDoc(groupId);
 
   if (!listsOpen(group)) throw new Error("El plazo para enviar listas ha terminado.");
+  if (!listsEditable(group)) {
+    throw new Error(`Las listas de ${group.season} se abren el 1 de diciembre.`);
+  }
   if (bets.length > group.settings.maxBets) {
     throw new Error(`Máximo ${group.settings.maxBets} apuestas.`);
   }
@@ -414,16 +398,6 @@ export async function saveList(groupId: string, userId: string, bets: BetDoc[]) 
 
   const listRef = doc(db, "groups", groupId, "lists", userId);
   const memberRef = doc(db, "groups", groupId, "members", userId);
-  const listSnap = await getDoc(listRef);
-  const oldBets: BetDoc[] = listSnap.exists()
-    ? (listSnap.data() as StoredListDoc).bets ?? []
-    : [];
-
-  const oldIds = new Set(oldBets.map((b) => b.wikidataId));
-  const newIds = new Set(ids);
-  const added = ids.filter((id) => !oldIds.has(id));
-  const removed = [...oldIds].filter((id) => !newIds.has(id));
-
   const clean: BetDoc[] = bets.map((b) => ({
     type: b.type || "person",
     name: b.name,
@@ -438,11 +412,6 @@ export async function saveList(groupId: string, userId: string, bets: BetDoc[]) 
   batch.set(listRef, { bets: clean, updatedAt: new Date() });
   batch.update(memberRef, { betCount: clean.length });
   await batch.commit();
-
-  await Promise.all([
-    ...added.map((id) => updateRecord(id, userId, groupId)),
-    ...removed.map((id) => removeFromRecord(id, userId, groupId).catch(() => undefined)),
-  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -497,11 +466,6 @@ export async function leaveGroup(userId: string, groupId: string) {
   }
 
   const listRef = doc(db, "groups", groupId, "lists", userId);
-  const listSnap = await getDoc(listRef).catch(() => null);
-  await cleanRecordIndex(groupId, {
-    [userId]: (listSnap?.data() as StoredListDoc | undefined)?.bets ?? [],
-  });
-
   const batch = writeBatch(db);
   batch.delete(listRef);
   batch.delete(doc(db, "groups", groupId, "members", userId));
@@ -517,12 +481,6 @@ export async function kickMember(groupId: string, memberId: string) {
   }
 
   const listRef = doc(db, "groups", groupId, "lists", memberId);
-  if (!listsOpen(group)) {
-    const listSnap = await getDoc(listRef).catch(() => null);
-    await cleanRecordIndex(groupId, {
-      [memberId]: (listSnap?.data() as StoredListDoc | undefined)?.bets ?? [],
-    });
-  }
 
   const name = (await resolveUserId(memberId)) ?? "Un jugador";
   const batch = writeBatch(db);
@@ -567,6 +525,9 @@ export async function recomputeGroupPoints(groupId: string) {
 export async function closeGroupLists(groupId: string) {
   const group = await loadGroupDoc(groupId);
   const now = new Date();
+  if (listsOpen(group, now) && !canCloseEarly(group, now)) {
+    throw new Error(`Las listas no se pueden cerrar antes del 1 de enero de ${group.season}.`);
+  }
   const closedAt = now < group.deadline ? now : group.deadline;
   await updateDoc(doc(db, "groups", groupId), {
     status: "activo",
@@ -616,6 +577,8 @@ export async function finalizeGroup(groupId: string) {
   const batch = writeBatch(db);
   batch.set(doc(db, "groups", groupId, "seasons", String(group.season)), {
     season: group.season,
+    final: true,
+    deadline: group.deadline,
     groupName: group.name,
     closedAt: gameStart(group),
     finishedAt,
@@ -634,22 +597,52 @@ export async function finalizeGroup(groupId: string) {
 
 /**
  * Reutiliza el grupo para la temporada siguiente: mismos miembros, listas en
- * blanco y plazo hasta el 1 de febrero. La anterior queda en el historial.
+ * blanco y plazo hasta el 1 de febrero. Se puede desde el 1 de diciembre: si
+ * la temporada actual aún no ha terminado, queda archivada como provisional y
+ * la tarea diaria le sigue sumando puntos hasta el 31 de diciembre.
  */
 export async function startNewSeason(groupId: string) {
   const group = await loadGroupDoc(groupId);
-  if (group.status !== "finalizado") {
-    throw new Error("Primero hay que finalizar la temporada actual.");
+  const next = group.season + 1;
+  const finished = group.status === "finalizado";
+  if (!finished && listsOpen(group)) {
+    throw new Error("La temporada actual aún no ha empezado.");
   }
-  const season = Math.max(group.season + 1, upcomingSeason());
+  if (!finished && Date.now() < seasonListsOpenAt(next).getTime()) {
+    throw new Error(`La temporada ${next} se puede empezar a partir del 1 de diciembre.`);
+  }
+  const season = Math.max(next, upcomingSeason());
 
   const [membersSnap, listsSnap] = await Promise.all([
     getDocs(collection(db, "groups", groupId, "members")),
     getDocs(collection(db, "groups", groupId, "lists")),
   ]);
-  const bets: Record<string, BetDoc[]> = {};
-  listsSnap.forEach((l) => (bets[l.id] = (l.data() as StoredListDoc).bets ?? []));
-  await cleanRecordIndex(groupId, bets);
+
+  if (!finished) {
+    // Foto provisional de la temporada en curso
+    const lists: Record<string, BetDoc[]> = {};
+    listsSnap.forEach((l) => (lists[l.id] = (l.data() as StoredListDoc).bets ?? []));
+    const players = membersSnap.docs.filter((m) => (lists[m.id]?.length ?? 0) > 0);
+    const names = await Promise.all(players.map((m) => resolveUserId(m.id)));
+    await setDoc(doc(db, "groups", groupId, "seasons", String(group.season)), {
+      season: group.season,
+      final: false,
+      groupName: group.name,
+      deadline: group.deadline,
+      closedAt: gameStart(group),
+      finishedAt: null,
+      maxBets: group.settings.maxBets,
+      winnerIds: [],
+      standings: players
+        .map((m, i) => ({
+          uid: m.id,
+          displayName: names[i] ?? "Jugador",
+          points: (m.data().points as number) ?? 0,
+          bets: lists[m.id],
+        }))
+        .sort((a, b) => b.points - a.points),
+    });
+  }
 
   const ops: Op[] = [];
   listsSnap.forEach((l) => ops.push((b) => b.delete(l.ref)));
@@ -664,7 +657,11 @@ export async function startNewSeason(groupId: string) {
     finishedAt: null,
     winnerIds: [],
     activityLog: arrayUnion(
-      logEntry(`Arranca la temporada ${season}. Listas abiertas hasta el 1 de febrero.`)
+      logEntry(
+        finished
+          ? `Arranca la temporada ${season}. Listas abiertas hasta el 1 de febrero.`
+          : `Arranca la temporada ${season}. La ${group.season} sigue sumando puntos hasta el 31 de diciembre.`
+      )
     ),
   });
 }
@@ -688,6 +685,8 @@ export async function setBetStatusAcrossGroup(
   const memberIds = new Set(membersSnap.docs.map((m) => m.id));
   const ops: Op[] = [];
   let name: string | null = null;
+  let sample: BetDoc | null = null;
+  const owners: string[] = [];
 
   listsSnap.forEach((l) => {
     if (!memberIds.has(l.id)) return;
@@ -699,6 +698,11 @@ export async function setBetStatusAcrossGroup(
       name = b.name;
       return { ...b, status, diedAt: status === "deceased" ? diedAt ?? b.diedAt ?? null : null };
     });
+    const mine = newBets.find((b) => b.wikidataId === wikidataId);
+    if (mine && betScores(mine, group)) {
+      owners.push(l.id);
+      sample = mine;
+    }
     if (!changed) return;
     ops.push((b) => b.update(l.ref, { bets: newBets, updatedAt: new Date() }));
     ops.push((b) =>
@@ -709,8 +713,36 @@ export async function setBetStatusAcrossGroup(
   });
 
   if (!ops.length) return;
+
+  // Esquela del grupo (la usa la pestaña Esquelas, las novedades y el email)
+  const eventRef = doc(db, "groups", groupId, "events", `${group.season}_${wikidataId}`);
+  const s0 = sample as BetDoc | null;
+  if (status === "deceased" && owners.length && s0) {
+    ops.push((b) =>
+      b.set(
+        eventRef,
+        {
+          type: "death",
+          season: group.season,
+          wikidataId,
+          name: s0.name,
+          snippet: s0.snippet ?? "",
+          age: s0.age ?? null,
+          diedAt: s0.diedAt ?? null,
+          owners,
+          createdAt: new Date(),
+          candles: [],
+        },
+        { merge: true }
+      )
+    );
+  } else if (status === "alive") {
+    ops.push((b) => b.delete(eventRef));
+  }
+
   ops.push((b) =>
     b.update(doc(db, "groups", groupId), {
+      ...(status === "deceased" && owners.length ? { lastEventAt: new Date() } : {}),
       activityLog: arrayUnion(
         logEntry(
           status === "deceased"
@@ -746,3 +778,28 @@ export function subscribeToGroupChanges(groupId: string, onChange: () => void): 
 }
 
 export { effectiveStatus, listsOpen };
+
+function mapEvent(id: string, data: DocumentData): GroupEvent {
+  return {
+    ...(data as GroupEvent),
+    id,
+    createdAt: toDate(data.createdAt) ?? new Date(0),
+    owners: data.owners ?? [],
+    candles: data.candles ?? [],
+  };
+}
+
+/** Esquelas del grupo (todas las temporadas), las más recientes primero. */
+export async function getGroupEvents(groupId: string): Promise<GroupEvent[]> {
+  const snap = await getDocs(collection(db, "groups", groupId, "events"));
+  return snap.docs
+    .map((d) => mapEvent(d.id, d.data()))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+}
+
+/** Encender o apagar tu vela en una esquela. */
+export async function toggleCandle(groupId: string, eventId: string, uid: string, on: boolean) {
+  await updateDoc(doc(db, "groups", groupId, "events", eventId), {
+    candles: on ? arrayUnion(uid) : arrayRemove(uid),
+  });
+}

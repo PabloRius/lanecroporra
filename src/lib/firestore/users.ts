@@ -111,7 +111,12 @@ export async function ensureProfile(
   ) {
     return;
   }
-  await setDoc(ref, { displayName, photoURL: photoURL ?? null });
+  // update (no set) para no borrar `career`, que escribe el servidor
+  if (snap.exists()) {
+    await updateDoc(ref, { displayName, photoURL: photoURL ?? null });
+  } else {
+    await setDoc(ref, { displayName, photoURL: photoURL ?? null });
+  }
   profileCache.delete(uid);
 }
 
@@ -119,4 +124,8 @@ export async function removeGroupFromUser(userId: string, groupId: string) {
   await updateDoc(doc(db, "users", userId), {
     groups: arrayRemove(groupId),
   });
+}
+
+export async function setEmailOptOut(uid: string, optOut: boolean) {
+  await updateDoc(doc(db, "users", uid), { emailOptOut: optOut });
 }

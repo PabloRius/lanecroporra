@@ -2,9 +2,9 @@
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { deadlineFromInput, formatDate, toDateInputValue } from "@/lib/dates";
+import { deadlineFromInput, toDateInputValue } from "@/lib/dates";
 import { createGroup } from "@/lib/firestore/groups";
-import { seasonDeadlineCap, upcomingSeason } from "@/lib/season";
+import { seasonDeadlineCap, seasonEarliestClose, upcomingSeason } from "@/lib/season";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -20,6 +20,10 @@ export default function CreateGroup() {
 
   const season = upcomingSeason();
   const cap = seasonDeadlineCap(season);
+  const minClose = seasonEarliestClose(season);
+  const minInput = toDateInputValue(
+    new Date(Math.max(minClose.getTime(), Date.now()))
+  );
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [maxBets, setMaxBets] = useState(10);
@@ -33,6 +37,8 @@ export default function CreateGroup() {
     ? "Tiene que ser una fecha futura"
     : deadlineDate.getTime() > cap.getTime()
     ? `No puede pasar del 1 de febrero de ${season}`
+    : deadlineDate.getTime() < minClose.getTime()
+    ? `No puede ser antes del 1 de enero de ${season}`
     : null;
   const valid =
     name.trim().length > 0 && maxBets >= 1 && maxBets <= 100 && !deadlineError;
@@ -108,13 +114,13 @@ export default function CreateGroup() {
             </Field>
             <Field
               label="Cierre de listas"
-              hint={deadlineError ?? `Como muy tarde, ${formatDate(cap)}.`}
+              hint={deadlineError ?? `Entre el 1 de enero y el 1 de febrero de ${season}.`}
               error={!!deadlineError}
             >
               <Input
                 type="date"
                 value={deadline}
-                min={toDateInputValue(new Date())}
+                min={minInput}
                 max={toDateInputValue(cap)}
                 onChange={(e) => setDeadline(e.target.value)}
                 className="h-11 rounded-sm border-2 border-ink bg-card text-base"

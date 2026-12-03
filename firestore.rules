@@ -66,11 +66,24 @@ service cloud.firestore {
       return groupData(g).status == "draft" && request.time < groupData(g).deadline;
     }
 
-    // Fecha límite máxima de una temporada: 1 de febrero (margen por zona horaria)
+    // Medianoche de Madrid en invierno (UTC+1) del día indicado
+    function madrid(year, month, day) {
+      return timestamp.date(year, month, day) - duration.value(1, "h");
+    }
+
+    // Además, las listas de la temporada N no se pueden tocar antes del 1/12/N-1
+    function listsEditable(g) {
+      return listsOpen(g)
+        && (!("season" in groupData(g))
+            || request.time >= madrid(groupData(g).season - 1, 12, 1));
+    }
+
+    // Fecha límite entre el 1 de enero y el 1 de febrero (inclusive) de la temporada
     function deadlineOk(data) {
       return data.deadline is timestamp
         && data.season is int
-        && data.deadline <= timestamp.date(data.season, 2, 2);
+        && data.deadline >= madrid(data.season, 1, 1)
+        && data.deadline <= madrid(data.season, 2, 2);
     }
 
     function tierLimit(tier) {
@@ -101,7 +114,7 @@ service cloud.firestore {
       allow update: if signedIn()
         && uid() == userId
         && changed().hasOnly([
-          "displayName", "photoURL", "email", "groups",
+          "displayName", "photoURL", "email", "groups", "emailOptOut",
           "createdGroupsCount", "lastDeletedGroupId"
         ])
         && request.resource.data.groups is list
@@ -130,15 +143,34 @@ service cloud.firestore {
     }
 
     // ---------- Perfiles públicos ----------
+    // Perfil público. `career` (estadísticas y logros) lo escribe solo el servidor.
     match /profiles/{userId} {
       allow read: if signedIn();
-      allow create, update: if signedIn()
+      allow create: if signedIn()
         && uid() == userId
         && request.resource.data.keys().hasOnly(["displayName", "photoURL"])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() > 0
         && request.resource.data.displayName.size() <= 60;
+      allow update: if signedIn()
+        && uid() == userId
+        && changed().hasOnly(["displayName", "photoURL"])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 60;
       allow delete: if false;
+    }
+
+    // Datos agregados que calcula el servidor (popularidad de famosos)
+    match /stats/{docId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Fallecimientos detectados (pendientes de confirmar / confirmados): solo servidor
+    match /deaths/{wikidataId} {
+      allow read: if isGlobalAdmin();
+      allow write: if false;
     }
 
     // ---------- Grupos ----------
@@ -187,7 +219,7 @@ service cloud.firestore {
         && changed().hasOnly([
           "name", "description", "deadline", "settings", "status",
           "inviteLink", "activityLog", "closedAt", "finishedAt", "winnerIds",
-          "season"
+          "season", "lastEventAt"
         ])
         && (!changed().hasAny(["deadline", "season"]) || deadlineOk(request.resource.data))
         && request.resource.data.name is string
@@ -199,13 +231,20 @@ service cloud.firestore {
         && request.resource.data.settings.maxBets <= 100
         && (
           request.resource.data.status == resource.data.status
-          || (resource.data.status == "draft" && request.resource.data.status == "activo")
+          // cerrar antes del plazo solo a partir del 1 de enero
+          || (resource.data.status == "draft" && request.resource.data.status == "activo"
+              && request.time >= madrid(resource.data.get("season", 1970), 1, 1))
           || (resource.data.status == "activo" && request.resource.data.status == "finalizado")
           || (resource.data.status == "finalizado" && request.resource.data.status == "activo")
           // nueva temporada: vuelve a draft con el año siguiente
           || (resource.data.status == "finalizado" && request.resource.data.status == "draft"
               && request.resource.data.season is int
               && request.resource.data.season > resource.data.get("season", 0))
+          // temporada siguiente desde el 1 de diciembre aunque la actual siga en juego
+          || (resource.data.status == "activo" && request.resource.data.status == "draft"
+              && request.resource.data.season is int
+              && request.resource.data.season > resource.data.get("season", 0)
+              && request.time >= madrid(resource.data.get("season", 1970), 12, 1))
         )
         && (!changed().hasAny(["season"]) || request.resource.data.status == "draft");
 
@@ -257,7 +296,7 @@ service cloud.firestore {
           && request.resource.data.betCount is int
           && request.resource.data.betCount >= 0
           && request.resource.data.betCount <= groupData(groupId).settings.maxBets
-          && listsOpen(groupId);
+          && listsEditable(groupId);
 
         // Admin del grupo: roles y puntos. Nadie puede degradar al creador.
         allow update: if isGroupAdmin(groupId)
@@ -297,7 +336,7 @@ service cloud.firestore {
         allow create, update: if signedIn()
           && memberId == uid()
           && isMember(groupId)
-          && listsOpen(groupId)
+          && listsEditable(groupId)
           && request.resource.data.keys().hasOnly(["bets", "updatedAt"])
           && request.resource.data.bets is list
           && request.resource.data.bets.size() <= groupData(groupId).settings.maxBets;
@@ -310,6 +349,20 @@ service cloud.firestore {
 
         allow delete: if signedIn()
           && (memberId == uid() || isGroupAdmin(groupId) || isGlobalAdmin());
+      }
+
+      // ----- Esquelas del grupo (las crea el servidor o un admin al marcar a mano) -----
+      match /events/{eventId} {
+        allow read: if isMember(groupId) || isGlobalAdmin();
+        allow create, update, delete: if isGroupAdmin(groupId) || isGlobalAdmin();
+        // Cualquier miembro puede encender o apagar SU vela, nada más
+        allow update: if isMember(groupId)
+          && changed().hasOnly(["candles"])
+          && request.resource.data.candles is list
+          && request.resource.data.candles.toSet()
+               .difference(resource.data.get("candles", []).toSet()).hasOnly([uid()])
+          && resource.data.get("candles", []).toSet()
+               .difference(request.resource.data.candles.toSet()).hasOnly([uid()]);
       }
 
       // ----- Historial de temporadas (clasificación final congelada) -----

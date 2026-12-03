@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDate, getTimeLeft } from "@/lib/dates";
 import { getGroupById, saveList } from "@/lib/firestore/groups";
-import { listsOpen } from "@/lib/season";
+import { getPopularity, Popularity } from "@/lib/firestore/stats";
+import { listsEditable, listsOpen, seasonListsOpenAt } from "@/lib/season";
 import { cn } from "@/lib/utils";
 import { searchPeople, WikiPerson } from "@/lib/wikidata";
 import { BetDoc } from "@/models/Bet";
@@ -48,6 +49,11 @@ export default function EditListPage({
   const debouncedSearch = useDebounce(searchTerm.trim(), 400);
   const [suggestions, setSuggestions] = useState<WikiPerson[]>([]);
   const [searching, setSearching] = useState(false);
+  const [popularity, setPopularity] = useState<Popularity | null>(null);
+
+  useEffect(() => {
+    getPopularity().then(setPopularity);
+  }, []);
 
   // Carga del grupo y de mi lista
   useEffect(() => {
@@ -170,7 +176,8 @@ export default function EditListPage({
     );
   }
 
-  const open = listsOpen(groupData);
+  const open = listsEditable(groupData);
+  const notYet = listsOpen(groupData) && !open;
   const timeLeft = getTimeLeft(groupData.deadline);
   const daysLeft = timeLeft.months * 30 + timeLeft.days;
   const full = bets.length >= maxBets;
@@ -193,7 +200,7 @@ export default function EditListPage({
                 {groupData.name} · Temporada {groupData.season}
               </p>
               <h1 className="truncate text-xl font-black sm:text-2xl">
-                {open ? "Tu lista" : "Tu lista (cerrada)"}
+                {open ? "Tu lista" : notYet ? "Tu lista (aún no)" : "Tu lista (cerrada)"}
               </h1>
             </div>
           </div>
@@ -209,7 +216,7 @@ export default function EditListPage({
             </button>
           ) : (
             <span className="kicker flex shrink-0 items-center gap-1">
-              <Lock className="h-3 w-3" /> Sellada
+              <Lock className="h-3 w-3" /> {notYet ? "Aún cerrada" : "Sellada"}
             </span>
           )}
         </div>
@@ -236,7 +243,11 @@ export default function EditListPage({
 
           {bets.length === 0 ? (
             <p className="border-y-2 border-ink py-10 text-center font-serif italic text-muted-foreground">
-              {open ? "Busca a tus candidatos y añádelos aquí." : "No enviaste lista."}
+              {open
+                ? "Busca a tus candidatos y añádelos aquí."
+                : notYet
+                ? `Las listas de ${groupData.season} se abren el ${formatDate(seasonListsOpenAt(groupData.season))}.`
+                : "No enviaste lista."}
             </p>
           ) : open ? (
             <ul className="border-y-2 border-ink bg-card">
@@ -284,7 +295,9 @@ export default function EditListPage({
                 cambiarla las veces que quieras hasta entonces. Nadie la verá antes del cierre.
               </>
             ) : (
-              "El plazo terminó. Esta es tu lista oficial de la temporada."
+              notYet
+                ? `Podrás hacer tu lista desde el ${formatDate(seasonListsOpenAt(groupData.season))} hasta el ${formatDate(groupData.deadline)}.`
+                : "El plazo terminó. Esta es tu lista oficial de la temporada."
             )}
           </p>
         </section>
@@ -336,6 +349,13 @@ export default function EditListPage({
                               {person.age != null && ` · ${person.age} años`}
                               {!person.isAlive && " · fallecido/a"}
                             </p>
+                            {popularity?.counts[person.wikidataId] ? (
+                              <p className="kicker mt-0.5 !text-blood">
+                                Elegido en {popularity.counts[person.wikidataId]}{" "}
+                                {popularity.counts[person.wikidataId] === 1 ? "lista" : "listas"} en{" "}
+                                {popularity.season}
+                              </p>
+                            ) : null}
                           </div>
                           {inList ? (
                             <Check className="h-4 w-4 shrink-0" />

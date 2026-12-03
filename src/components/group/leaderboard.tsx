@@ -5,6 +5,7 @@ import type { SeasonInfo } from "@/lib/season";
 import { cn } from "@/lib/utils";
 import { MembersMap } from "@/models/Group";
 import { Check, ChevronDown, Trophy } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { BetRow } from "./bet-row";
 
@@ -43,9 +44,12 @@ export function Leaderboard({
             .sort(([, a], [, b]) => b.betCount - a.betCount)
             .map(([uid, m]) => (
               <li key={uid} className="flex items-center justify-between gap-3 py-2.5">
-                <span className={cn("truncate", uid === me && "font-semibold")}>
+                <Link
+                  href={`/u/${uid}`}
+                  className={cn("truncate hover:underline", uid === me && "font-semibold")}
+                >
                   {uid === me ? "Tú" : names[uid] ?? "…"}
-                </span>
+                </Link>
                 {m.betCount > 0 ? (
                   <span className="flex items-center gap-1 font-mono text-xs uppercase tracking-wider">
                     <Check className="h-3.5 w-3.5" /> Lista enviada
@@ -122,11 +126,19 @@ export function Leaderboard({
                 />
               </button>
               {isOpen && (
-                <ul className="mb-3 ml-11 border-l-2 border-border pl-3 sm:ml-12">
-                  {m.list.bets.map((bet, i) => (
-                    <BetRow key={bet.wikidataId} bet={bet} group={group} index={i} open={false} />
-                  ))}
-                </ul>
+                <div className="mb-3 ml-11 border-l-2 border-border pl-3 sm:ml-12">
+                  <ul>
+                    {m.list.bets.map((bet, i) => (
+                      <BetRow key={bet.wikidataId} bet={bet} group={group} index={i} open={false} />
+                    ))}
+                  </ul>
+                  <Link
+                    href={`/u/${uid}`}
+                    className="kicker mt-1 inline-block underline underline-offset-4 hover:text-foreground"
+                  >
+                    Ficha y logros de {uid === me ? "ti" : names[uid] ?? "…"}
+                  </Link>
+                </div>
               )}
             </li>
           );

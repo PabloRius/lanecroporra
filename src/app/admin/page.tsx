@@ -9,7 +9,7 @@ import {
   finalizeGroup,
   getAllGroups,
 } from "@/lib/firestore/groups";
-import { reviewAllRecords, ReviewSummary } from "@/lib/firestore/review-record";
+import { auth } from "@/lib/firebase/clientApp";
 import { getAllUsers } from "@/lib/firestore/users";
 import { betScores } from "@/lib/scoring";
 import { effectiveStatus, seasonOver, upcomingSeason } from "@/lib/season";
@@ -33,7 +33,7 @@ export default function AdminPage() {
   const [groups, setGroups] = useState<GroupDoc[] | null>(null);
   const [archives, setArchives] = useState<Array<SeasonArchive & { groupId: string }>>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [lastReview, setLastReview] = useState<ReviewSummary | null>(null);
+  const [jobLog, setJobLog] = useState<string[] | null>(null);
   const [tab, setTab] = useState<Tab>("groups");
   const [query, setQuery] = useState("");
 
@@ -182,6 +182,18 @@ export default function AdminPage() {
 
   const q = query.trim().toLowerCase();
 
+  // Lanza una tarea del servidor con el token del admin
+  const callJob = async (job: "daily" | "monthly", dryRun = false) => {
+    const token = await auth.currentUser?.getIdToken();
+    const res = await fetch(`/api/cron/${job}${dryRun ? "?dryRun=1" : ""}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? `Error ${res.status}`);
+    return body;
+  };
+
   return (
     <main className="paper flex-1">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:py-10">
@@ -221,23 +233,26 @@ export default function AdminPage() {
             {/* Mantenimiento */}
             <section className="grid gap-4 py-8 md:grid-cols-2 xl:grid-cols-4">
               <Action
-                title="Revisar fallecimientos"
-                text="Consulta Wikidata para todos los famosos vivos y reparte los puntos."
-                cta="Revisar ahora"
+                title="Tarea diaria"
+                text="Se ejecuta sola cada mañana: muertes (con 48 h de confirmación), puntos, esquelas, cierres y paso de temporada. Puedes lanzarla ya."
+                cta="Ejecutar ahora"
                 busy={busy === "review"}
                 onClick={() =>
                   run("review", async () => {
-                    const s = await reviewAllRecords();
-                    setLastReview(s);
-                    return `${s.checked} revisados · ${s.deaths.length} fallecidos · ${s.updatedLists} listas actualizadas`;
+                    const s = await callJob("daily");
+                    setJobLog(s.log);
+                    return `${s.checked} revisados · ${s.pending.length} pendientes · ${s.confirmed.length} confirmados · ${s.newEvents} esquelas`;
                   })
                 }
-                footer={
-                  lastReview &&
-                  `Última: ${lastReview.deaths.length} muertes, ${lastReview.updatedLists} listas${
-                    lastReview.errors ? `, ${lastReview.errors} errores` : ""
-                  }`
-                }
+                secondary={{
+                  label: "Simular",
+                  onClick: () =>
+                    run("review", async () => {
+                      const s = await callJob("daily", true);
+                      setJobLog(s.log);
+                      return `Simulación: ${s.writes} cambios pendientes`;
+                    }),
+                }}
               />
               <Action
                 title="Cerrar listas vencidas"
@@ -275,6 +290,15 @@ export default function AdminPage() {
                 danger
               />
             </section>
+
+            {jobLog && (
+              <details open className="mb-6 border-2 border-ink bg-card p-3">
+                <summary className="kicker cursor-pointer">Registro de la última ejecución</summary>
+                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs">
+                  {jobLog.join("\n") || "Sin novedades."}
+                </pre>
+              </details>
+            )}
 
             {/* Pestañas */}
             <div className="flex flex-col gap-3 border-b-2 border-ink sm:flex-row sm:items-end sm:justify-between">
@@ -439,7 +463,9 @@ function Action({
   disabled,
   danger,
   footer,
+  secondary,
 }: {
+  secondary?: { label: string; onClick: () => void };
   title: string;
   text: string;
   cta: string;
@@ -464,6 +490,15 @@ function Action({
         {busy && <Loader2 className="h-4 w-4 animate-spin" />}
         {cta}
       </button>
+      {secondary && (
+        <button
+          onClick={secondary.onClick}
+          disabled={busy}
+          className="mt-2 h-8 rounded-sm border border-ink text-sm hover:bg-accent disabled:opacity-40"
+        >
+          {secondary.label}
+        </button>
+      )}
       {footer && <p className="kicker mt-2">{footer}</p>}
     </div>
   );

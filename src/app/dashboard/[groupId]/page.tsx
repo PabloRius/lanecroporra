@@ -3,6 +3,8 @@
 import { BetRow } from "@/components/group/bet-row";
 import { DeathsWall } from "@/components/group/deaths-wall";
 import { InvitePanel } from "@/components/group/invite-panel";
+import { NewsDialog } from "@/components/group/news-dialog";
+import { GroupEvent } from "@/models/Group";
 import { Leaderboard } from "@/components/group/leaderboard";
 import { SeasonHistory } from "@/components/group/season-history";
 import GroupManagementModal from "@/components/group-management-modal";
@@ -29,18 +31,20 @@ import { formatDate, getTimeLeft, timeAgo, toDate } from "@/lib/dates";
 import {
   finalizeGroup,
   getGroupById,
+  getGroupEvents,
+  toggleCandle,
   leaveGroup,
   startNewSeason,
   subscribeToGroupChanges,
 } from "@/lib/firestore/groups";
 import { betScores } from "@/lib/scoring";
 import { generateInvite } from "@/lib/firestore/invites";
-import { gameStart, listsOpen, seasonOver } from "@/lib/season";
+import { gameStart, listsEditable, listsOpen, seasonListsOpenAt, seasonOver } from "@/lib/season";
 import { cn } from "@/lib/utils";
 import { GroupDoc } from "@/models/Group";
 import { useAuth } from "@/providers/auth-provider";
 import { useSidebar } from "@/providers/sidebar-provider";
-import { Loader2, LogOut, Menu, Pencil, Settings, UserPlus } from "lucide-react";
+import { FileText, Loader2, LogOut, Menu, Pencil, Settings, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useState } from "react";
@@ -63,13 +67,20 @@ export default function GroupPage({
   const [showManage, setShowManage] = useState(false);
   const [showLeave, setShowLeave] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [events, setEvents] = useState<GroupEvent[]>([]);
+  const [eventsLoaded, setEventsLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
 
   const fetchGroupData = useCallback(async () => {
     if (!currentUser) return;
     try {
-      setGroup(await getGroupById(groupId, currentUser.uid));
+      const g = await getGroupById(groupId, currentUser.uid);
+      setGroup(g);
+      if (g?.members) {
+        setEvents(await getGroupEvents(groupId).catch(() => []));
+        setEventsLoaded(true);
+      }
     } catch (err) {
       console.error(err);
       setGroup(null);
@@ -78,6 +89,8 @@ export default function GroupPage({
 
   useEffect(() => {
     setGroup(undefined);
+    setEventsLoaded(false);
+    setEvents([]);
     setTab(null);
     fetchGroupData();
   }, [fetchGroupData]);
@@ -129,6 +142,7 @@ export default function GroupPage({
   const isAdmin = me.role === "admin";
   const isCreator = group.creatorId === uid;
   const open = listsOpen(group);
+  const editable = listsEditable(group);
   const memberCount = Object.keys(group.members).length;
   const sent = Object.values(group.members).filter((m) => m.betCount > 0).length;
   const timeLeft = getTimeLeft(group.deadline);
@@ -140,6 +154,26 @@ export default function GroupPage({
     )
   ).size;
   const activeTab: Tab = tab ?? (open ? "mine" : "ranking");
+
+  const handleCandle = async (eventId: string, on: boolean) => {
+    // Optimista: se ve al momento y se deshace si falla
+    const flip = (lit: boolean) =>
+      setEvents((evs) =>
+        evs.map((e) =>
+          e.id !== eventId
+            ? e
+            : { ...e, candles: lit ? [...new Set([...e.candles, uid])] : e.candles.filter((c) => c !== uid) }
+        )
+      );
+    flip(on);
+    try {
+      await toggleCandle(group.id, eventId, uid, on);
+    } catch (err) {
+      console.error(err);
+      flip(!on);
+      toast.error("No se pudo encender la vela");
+    }
+  };
 
   const run = async (action: () => Promise<unknown>, ok: string) => {
     setBusy(true);
@@ -193,6 +227,16 @@ export default function GroupPage({
             <StatusBadge group={group} />
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {!open && (
+              <Link
+                href={`/dashboard/${group.id}/acta`}
+                className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-sm hover:bg-accent"
+                title="Acta de cierre"
+              >
+                <FileText className="h-4 w-4" />
+                <span className="hidden sm:inline">Acta</span>
+              </Link>
+            )}
             {open && (
               <button
                 onClick={() => setShowInvite(true)}
@@ -296,7 +340,16 @@ export default function GroupPage({
             />
           </section>
         )}
-        {open && me.betCount === 0 && (
+        {open && !editable && (
+          <Notice>
+            <span>
+              <strong>Las listas de {group.season} se abren el{" "}
+              {formatDate(seasonListsOpenAt(group.season))}.</strong> Mientras
+              tanto ya puedes invitar a la gente.
+            </span>
+          </Notice>
+        )}
+        {editable && me.betCount === 0 && (
           <Notice tone="blood">
             <span>
               <strong>Aún no has enviado tu lista.</strong> Tienes hasta el{" "}
@@ -376,7 +429,7 @@ export default function GroupPage({
                     : `${me.points} ${me.points === 1 ? "punto" : "puntos"}`}
                 </p>
               </div>
-              {open && (
+              {editable && (
                 <Link
                   href={`/dashboard/${group.id}/edit-list`}
                   className="inline-flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-semibold text-primary-foreground hover:opacity-90"
@@ -401,14 +454,24 @@ export default function GroupPage({
           </section>
         )}
 
-        {activeTab === "deaths" &&
-          (open ? (
-            <p className="py-8 text-center font-serif text-lg italic text-muted-foreground">
-              Las esquelas empiezan a contar cuando se cierran las listas.
-            </p>
-          ) : (
-            <DeathsWall members={group.members} names={names} group={group} />
-          ))}
+        {activeTab === "deaths" && (
+          <>
+            {open && (
+              <p className="font-serif italic text-muted-foreground">
+                Las esquelas de {group.season} empiezan a contar cuando se cierren las listas.
+              </p>
+            )}
+            <DeathsWall
+              members={open ? {} : group.members}
+              events={events}
+              names={names}
+              group={group}
+              groupName={group.name}
+              uid={uid}
+              onToggleCandle={handleCandle}
+            />
+          </>
+        )}
 
         {activeTab === "history" && (
           <SeasonHistory
@@ -447,6 +510,17 @@ export default function GroupPage({
           reloadGroupData={fetchGroupData}
         />
       )}
+
+      <NewsDialog
+        key={group.id}
+        ready={eventsLoaded}
+        groupId={group.id}
+        groupName={group.name}
+        events={events}
+        names={names}
+        uid={uid}
+        onToggleCandle={handleCandle}
+      />
 
       <Dialog open={showInvite} onOpenChange={setShowInvite}>
         <DialogContent className="sm:max-w-lg">

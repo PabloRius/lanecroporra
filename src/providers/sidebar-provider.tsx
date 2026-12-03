@@ -1,5 +1,6 @@
 "use client";
 
+import { lastSeen } from "@/components/group/news-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { getGroupSummary, GroupSummary } from "@/lib/firestore/groups";
 import { removeGroupFromUser } from "@/lib/firestore/users";
@@ -93,7 +94,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
         reloadGroups,
       }}
     >
-      <div className="relative flex h-[calc(100dvh-3.5rem)] overflow-hidden">
+      <div className="relative flex h-[calc(100dvh-3.5rem)] overflow-hidden print:block print:h-auto print:overflow-visible">
         {isOpen && (
           <div
             className="fixed inset-0 top-14 z-40 bg-black/50 lg:hidden"
@@ -103,7 +104,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
         <aside
           className={cn(
-            "fixed bottom-0 top-14 z-50 flex w-[19rem] max-w-[85vw] flex-col border-r-2 border-ink bg-sidebar transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0",
+            "fixed bottom-0 top-14 z-50 flex w-[19rem] print:hidden max-w-[85vw] flex-col border-r-2 border-ink bg-sidebar transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0",
             isOpen ? "translate-x-0" : "-translate-x-full"
           )}
         >
@@ -127,6 +128,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             ) : (
               groups.map((group) => {
                 const active = currentGroupId === group.id;
+                const seen = lastSeen(group.id);
+                const hasNews =
+                  !active &&
+                  !!group.lastEventAt &&
+                  (seen === null || group.lastEventAt.getTime() > seen);
                 return (
                   <Link
                     key={group.id}
@@ -138,6 +144,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-serif text-[15px] font-bold leading-tight">
+                        {hasNews && (
+                          <span
+                            className="mr-1.5 inline-block h-2 w-2 rounded-full bg-blood align-middle"
+                            aria-label="Novedades"
+                          />
+                        )}
                         {group.name}
                       </span>
                       {group.creatorId === currentUser.uid && (
@@ -171,7 +183,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
 
-        <main className="relative flex-1 overflow-y-auto overflow-x-hidden">
+        <main className="relative flex-1 overflow-y-auto overflow-x-hidden print:overflow-visible">
           {children}
         </main>
       </div>

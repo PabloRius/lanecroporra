@@ -42,8 +42,9 @@ Necesita Java (el emulador de Firestore es un `.jar`).
 
 ## Cómo funciona una temporada
 
-- Temporada **N**: las listas se envían hasta el **1 de febrero de N** (como
-  muy tarde; cada grupo puede fijar un cierre anterior). Al llegar la fecha el
+- Temporada **N**: las listas se hacen del **1 de diciembre de N-1** al **1 de
+  febrero de N**. Cada grupo puede fijar un cierre anterior, pero nunca antes
+  del 1 de enero. Al llegar la fecha el
   grupo queda cerrado automáticamente: las reglas de Firestore dejan de
   aceptar listas y las listas pasan a ser visibles para el grupo.
 - Puntúa cada famoso de tu lista que fallezca **entre el cierre y el 31 de
@@ -68,21 +69,56 @@ Necesita Java (el emulador de Firestore es un `.jar`).
 | `invites/{id}` | grupo + vista previa | cualquiera con el enlace |
 | `review-record/{wikidataId}` | famosos vigilados (índice global) | usuarios logueados / admins |
 
-## Mantenimiento (scripts con firebase-admin)
+## Tareas automáticas (Vercel Cron)
 
-Necesitan una clave de cuenta de servicio (Firebase Console → Configuración
-del proyecto → Cuentas de servicio). **No la subas al repo.** Todos simulan por
+`vercel.json` programa dos tareas:
+
+- **`/api/cron/daily`** (cada mañana, `src/server/daily.ts`): cierra plazos
+  vencidos; busca muertes en Wikidata y las deja **pendientes 48 h** antes de
+  confirmarlas (si desaparecen de Wikidata se descartan); reparte puntos y crea
+  la esquela del grupo; desde el 1 de diciembre pasa cada grupo a la temporada
+  siguiente (la anterior queda archivada y sigue sumando hasta el 31/12); el 1
+  de enero la cierra con ganador; calcula la popularidad de cada famoso y el
+  perfil público (logros) de cada jugador.
+- **`/api/cron/monthly`** (día 1, `src/server/monthly.ts`): email resumen a los
+  grupos en los que alguien sumó puntos el mes anterior. Cada usuario puede
+  desactivarlo en su perfil.
+
+Variables de entorno en Vercel (Settings → Environment Variables):
+
+| Variable | Para qué |
+| --- | --- |
+| `FIREBASE_SERVICE_ACCOUNT` | JSON completo de la cuenta de servicio (una sola línea) |
+| `CRON_SECRET` | Cadena aleatoria; Vercel la usa para firmar las llamadas del cron |
+| `RESEND_API_KEY` | Clave de [Resend](https://resend.com) para los emails (opcional) |
+| `EMAIL_FROM` | Remitente, p. ej. `La Necroporra <avisos@lanecroporra.com>` (dominio verificado en Resend) |
+| `PUBLIC_BASE_URL` | `https://lanecroporra.com` (enlaces de los emails) |
+
+Un admin global también puede lanzar la tarea diaria desde `/admin`
+(«Ejecutar ahora» o «Simular»).
+
+## Mantenimiento a mano (scripts con firebase-admin)
+
+Necesitan una clave de cuenta de servicio. **No la subas al repo.** Simulan por
 defecto y solo escriben con `--apply`.
 
 ```bash
 export GOOGLE_APPLICATION_CREDENTIALS=./service-account.json
-npm run cleanup                     # grupos sin miembros o sin apuestas (>30 días)
-npm run sync                        # cierra plazos vencidos, revisa Wikidata y recalcula puntos
-npm run sync -- --apply --finalize  # …y archiva las temporadas terminadas
+npm run cleanup              # grupos sin miembros o sin apuestas (>30 días)
+npm run sync                 # la tarea diaria, en simulación
+npm run sync -- --apply      # la tarea diaria, de verdad
+npm run monthly              # prepara el email mensual (añade -- --send para enviarlo)
 ```
 
-`sync.mjs` es lo que en el futuro hará una tarea programada; mientras tanto
-el panel `/admin` tiene los mismos botones.
+## Tests
+
+```bash
+npm run test:rules    # reglas de Firestore
+npm run test:jobs     # tareas del servidor (calendario simulado)
+npm run test:scripts  # limpieza de grupos
+```
+
+Necesitan Java (emulador de Firestore).
 
 ## Despliegue
 

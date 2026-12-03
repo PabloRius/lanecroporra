@@ -22,7 +22,7 @@ export function SiteNav() {
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-14 shrink-0 border-b-2 border-ink bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <header className="sticky top-0 z-40 h-14 print:hidden shrink-0 border-b-2 border-ink bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4">
         <Link href="/" className="group flex items-baseline gap-2">
           <span className="font-serif text-xl font-black tracking-tight sm:text-2xl">

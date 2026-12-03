@@ -1,8 +1,11 @@
 "use client";
 
+import { Achievements } from "@/components/achievements";
+import { ACHIEVEMENT_ORDER } from "@/lib/career";
 import { formatDate } from "@/lib/dates";
 import { auth } from "@/lib/firebase/clientApp";
 import { Career, getCareer } from "@/lib/firestore/stats";
+import { setEmailOptOut } from "@/lib/firestore/users";
 import { cn } from "@/lib/utils";
 import { isGlobalAdmin } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
@@ -11,10 +14,11 @@ import { Loader2, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { currentUser, userDoc: user, loading } = useAuth();
+  const { currentUser, userDoc: user, loading, reloadUserDoc } = useAuth();
   const [career, setCareer] = useState<Career | null>(null);
 
   useEffect(() => {
@@ -77,6 +81,29 @@ export default function ProfilePage() {
           </button>
         </header>
 
+        <label className="flex cursor-pointer items-start gap-3 border-b border-ink py-4 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[var(--blood)]"
+            checked={!user.emailOptOut}
+            onChange={async (e) => {
+              try {
+                await setEmailOptOut(currentUser.uid, !e.target.checked);
+                await reloadUserDoc();
+                toast.success(e.target.checked ? "Recibirás el resumen mensual" : "No te mandaremos más emails");
+              } catch {
+                toast.error("No se pudo guardar");
+              }
+            }}
+          />
+          <span>
+            <strong>Resumen mensual por email.</strong>{" "}
+            <span className="text-muted-foreground">
+              Solo llega los meses en que alguien de tus grupos suma puntos, a {user.email}.
+            </span>
+          </span>
+        </label>
+
         {!career ? (
           <div className="flex justify-center py-16">
             <Loader2 className="animate-spin" />
@@ -107,6 +134,19 @@ export default function ProfilePage() {
                 </div>
               ))}
             </dl>
+
+            <section className="border-b-2 border-ink py-8">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+                <h2 className="text-2xl font-black">Logros</h2>
+                <span className="kicker">
+                  {career.achievements.length} de {ACHIEVEMENT_ORDER.length} ·{" "}
+                  <Link href={`/u/${currentUser.uid}`} className="underline underline-offset-4 hover:text-foreground">
+                    ver mi perfil público
+                  </Link>
+                </span>
+              </div>
+              <Achievements earned={career.achievements} showLocked />
+            </section>
 
             <div className="grid gap-10 py-8 lg:grid-cols-[1fr_20rem]">
               {/* Temporadas */}

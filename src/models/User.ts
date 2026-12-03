@@ -11,12 +11,24 @@ export interface UserDoc {
   victories?: number;
   createdGroupsCount?: number;
   lastDeletedGroupId?: string;
+  /** No quiere recibir el resumen mensual por email */
+  emailOptOut?: boolean;
 }
 
 /** Documento público profiles/{uid} */
 export interface ProfileDoc {
   displayName: string;
   photoURL?: string | null;
+  /** Lo calcula el servidor a diario (perfil público) */
+  career?: {
+    totalPoints: number;
+    wins: number;
+    seasonsPlayed: number;
+    achievements: Array<{ id: string; count: number; season: number }>;
+    seasons: Array<{ groupName: string; season: number; points: number; rank: number; players: number; won: boolean; live: boolean }>;
+    hits: Array<{ name: string; season: number; groupName: string; diedAt?: string | null }>;
+    updatedAt: Date;
+  };
 }
 
 export function isGlobalAdmin(user?: Pick<UserDoc, "role"> | null): boolean {

@@ -28,8 +28,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { deadlineFromInput, toDateInputValue } from "@/lib/dates";
-import { listsOpen, seasonDeadlineCap } from "@/lib/season";
+import { deadlineFromInput, formatDate, toDateInputValue } from "@/lib/dates";
+import { canCloseEarly, listsOpen, seasonDeadlineCap, seasonEarliestClose } from "@/lib/season";
 import {
   closeGroupLists,
   deleteGroup,
@@ -103,6 +103,8 @@ export default function GroupManagementModal({
   const isCreator = currentUser?.uid === group.creatorId;
   const open = listsOpen(group);
   const cap = seasonDeadlineCap(group.season);
+  const minClose = seasonEarliestClose(group.season);
+  const closable = canCloseEarly(group);
 
   // Resumen de apuestas por famoso (por wikidataId, no por nombre)
   const betSummary = useMemo(() => {
@@ -185,6 +187,9 @@ export default function GroupManagementModal({
     if (!deadline) return toast.error("Elige una fecha límite");
     if (open && deadlineFromInput(deadline, cap) > cap) {
       return toast.error(`La fecha límite no puede pasar del 1 de febrero de ${group.season}`);
+    }
+    if (open && deadlineFromInput(deadline, cap) < minClose) {
+      return toast.error(`La fecha límite no puede ser antes del 1 de enero de ${group.season}`);
     }
 
     const ok = await run(
@@ -353,7 +358,9 @@ export default function GroupManagementModal({
                           type="date"
                           value={deadline}
                           max={toDateInputValue(cap)}
-                          min={toDateInputValue(new Date())}
+                          min={toDateInputValue(
+                            new Date(Math.max(minClose.getTime(), Date.now()))
+                          )}
                           disabled={!open}
                           onChange={(e) => setDeadline(e.target.value)}
                           className="mt-2"
@@ -466,12 +473,20 @@ export default function GroupManagementModal({
                         </CardDescription>
                       </CardHeader>
                       <CardContent>
-                        <Button
-                          disabled={busy}
-                          onClick={() => setGameAction("close")}
-                        >
-                          Cerrar listas y empezar
-                        </Button>
+                        {closable ? (
+                          <Button
+                            disabled={busy}
+                            onClick={() => setGameAction("close")}
+                          >
+                            Cerrar listas y empezar
+                          </Button>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            Se pueden cerrar a mano a partir del 1 de enero de{" "}
+                            {group.season}. Si no, se cerrarán solas el{" "}
+                            {formatDate(group.deadline)}.
+                          </p>
+                        )}
                       </CardContent>
                     </Card>
                   )}
