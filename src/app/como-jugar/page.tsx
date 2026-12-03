@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AUTHOR } from "@/lib/author";
 
 export const metadata: Metadata = {
   title: "Cómo jugar a la necroporra: reglas, puntos y preguntas frecuentes",
@@ -146,7 +147,8 @@ export default function ComoJugarPage() {
         <p className="mt-10 border-t-[3px] border-double border-ink pt-6 font-serif italic text-muted-foreground">
           ¿Quieres más? Lee el <Link href="/blog" className="underline underline-offset-4">blog</Link>.
           Es un juego entre amigos; no le deseamos el mal a nadie. Más detalles en{" "}
-          <Link href="/legal" className="underline underline-offset-4">términos y privacidad</Link>.
+          <Link href="/legal" className="underline underline-offset-4">términos y privacidad</Link>. La
+          hace <a href={AUTHOR.projectUrl} className="underline underline-offset-4">{AUTHOR.name}</a>.
         </p>
       </article>
     </main>

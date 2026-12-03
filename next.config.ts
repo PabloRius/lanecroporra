@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
     "/invite/[token]/opengraph-image": ["./src/assets/fonts/**"],
     "/opengraph-image": ["./src/assets/fonts/**"],
   },
+  // Enlace corto a la web de quien hace la app
+  async redirects() {
+    return [{ source: "/autor", destination: "https://www.pablogrius.com/es/projects/la-necroporra/", permanent: false }];
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

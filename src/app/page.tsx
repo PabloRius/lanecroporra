@@ -1,6 +1,7 @@
 import { seasonDeadlineCap, seasonListsOpenAt, upcomingSeason } from "@/lib/season";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { AUTHOR } from "@/lib/author";
 
 // Regenerar a diario para que la edición y la fecha no se queden viejas
 export const revalidate = 86400;
@@ -178,7 +179,9 @@ export default function Home() {
           <Link href="/como-jugar" className="hover:text-foreground">Cómo jugar</Link>
           <Link href="/blog" className="hover:text-foreground">Blog</Link>
           <Link href="/legal" className="hover:text-foreground">Términos y privacidad</Link>
-          <span>Descansen en paz las listas ajenas</span>
+          <a href={AUTHOR.url} className="hover:text-foreground">
+            Hecho por {AUTHOR.name}
+          </a>
         </div>
       </footer>
     </div>

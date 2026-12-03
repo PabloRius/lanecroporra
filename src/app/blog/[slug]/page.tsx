@@ -3,6 +3,7 @@ import { RichText } from "@/components/blog/rich-text";
 import { getPost, posts } from "@/content/blog";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AUTHOR } from "@/lib/author";
 import { notFound } from "next/navigation";
 
 const SITE = "https://www.lanecroporra.com";
@@ -49,7 +50,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         dateModified: post.updated ?? post.date,
         inLanguage: "es-ES",
         mainEntityOfPage: `${SITE}/blog/${post.slug}`,
-        author: { "@type": "Organization", name: "La Necroporra", url: SITE },
+        author: { "@type": "Person", name: AUTHOR.name, url: AUTHOR.url },
         publisher: { "@type": "Organization", name: "La Necroporra", logo: { "@type": "ImageObject", url: `${SITE}/logo.png` } },
       },
       {

@@ -36,7 +36,8 @@ export const metadata: Metadata = {
     "lista de famosos",
     "juego con amigos",
   ],
-  authors: [{ name: "La Necroporra", url: SITE }],
+  authors: [{ name: "Pablo García Rius", url: "https://www.pablogrius.com/es/" }],
+  creator: "Pablo García Rius",
   alternates: { canonical: "/" },
   openGraph: {
     title: "La Necroporra · La porra de famosos para jugar con tus amigos",
