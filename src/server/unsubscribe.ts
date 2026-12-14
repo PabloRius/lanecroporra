@@ -49,8 +49,13 @@ export function unsubscribeHeaders(baseUrl: string, uid: string, kind?: string):
   };
 }
 
-/** Enlace a la app marcado con su origen, para saber qué emails traen gente. */
-export function trackedUrl(baseUrl: string, path: string, campaign: string) {
+/** Enlace a la app marcado con su origen, para saber qué emails (o avisos push) traen gente. */
+export function trackedUrl(baseUrl: string, path: string, campaign: string, channel: "email" | "push" = "email") {
   const sep = path.includes("?") ? "&" : "?";
-  return `${baseUrl}${path}${sep}utm_source=email&utm_medium=email&utm_campaign=${encodeURIComponent(campaign)}`;
+  return `${baseUrl}${path}${sep}utm_source=${channel}&utm_medium=${channel}&utm_campaign=${encodeURIComponent(campaign)}`;
+}
+
+/** "No avisar de esto": baja de un tipo de aviso push desde la notificación. */
+export function pushMuteUrl(baseUrl: string, uid: string, kind: string) {
+  return `${oneClickUrl(baseUrl, uid, kind)}&ch=push`;
 }

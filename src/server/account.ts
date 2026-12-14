@@ -8,13 +8,13 @@
  *   admin, pasa a serlo quien lleve más tiempo; si era el creador, también.
  * - Historial de otros (temporadas archivadas, esquelas, registro de
  *   actividad, ganadores): se anonimiza para no romper la partida de los demás.
- * - Perfil público, documento privado, entradas registradas, marcas de
- *   revisión y la cuenta de Firebase Auth: se borran.
+ * - Perfil público, documento privado, entradas registradas, dispositivos
+ *   con avisos push, marcas de revisión y la cuenta de Firebase Auth: se borran.
  *
  * Sin imports con alias: también lo usan los tests con `node`.
  */
 import { FieldValue, type DocumentReference, type Firestore } from "firebase-admin/firestore";
-import { sanitizePrefs } from "../lib/email-prefs.ts";
+import { sanitizePrefs, sanitizePushPrefs } from "../lib/email-prefs.ts";
 
 export const DELETED_NAME = "Jugador eliminado";
 export const DELETED_UID = "deleted";
@@ -50,7 +50,7 @@ function plain(v: unknown): unknown {
 export async function updateAccount(
   db: Firestore,
   uid: string,
-  input: { displayName?: unknown; emailPrefs?: unknown; emailOptOut?: unknown }
+  input: { displayName?: unknown; emailPrefs?: unknown; emailOptOut?: unknown; pushPrefs?: unknown; pushOptOut?: unknown }
 ) {
   const userRef = db.collection("users").doc(uid);
   if (!(await userRef.get()).exists) throw new AccountError("La cuenta no existe.", 404);
@@ -66,18 +66,23 @@ export async function updateAccount(
     for (const [k, v] of Object.entries(sanitizePrefs(input.emailPrefs))) update[`emailPrefs.${k}`] = v;
   }
   if (typeof input.emailOptOut === "boolean") update.emailOptOut = input.emailOptOut;
+  if (input.pushPrefs !== undefined) {
+    for (const [k, v] of Object.entries(sanitizePushPrefs(input.pushPrefs))) update[`pushPrefs.${k}`] = v;
+  }
+  if (typeof input.pushOptOut === "boolean") update.pushOptOut = input.pushOptOut;
   if (Object.keys(update).length) await userRef.update(update);
 }
 
 /** Todos los datos de la persona, en JSON legible (portabilidad). */
 export async function exportAccount(db: Firestore, uid: string) {
-  const [user, profile, entries, reviews, groupsSnap, invites] = await Promise.all([
+  const [user, profile, entries, reviews, groupsSnap, invites, pushSubs] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("profiles").doc(uid).get(),
     db.collection("entries").where("uid", "==", uid).get(),
     reviewMarks(db, uid),
     db.collection("groups").get(),
     db.collection("invites").where("createdBy", "==", uid).get(),
+    db.collection("pushSubs").where("uid", "==", uid).get(),
   ]);
   if (!user.exists) throw new AccountError("La cuenta no existe.", 404);
 
@@ -113,6 +118,7 @@ export async function exportAccount(db: Firestore, uid: string) {
     groups,
     invitesCreated: invites.docs.map((i) => plain({ id: i.id, ...i.data() })),
     entries: entries.docs.map((e) => plain(e.data())),
+    pushDevices: pushSubs.docs.map((p) => plain({ device: p.data().device, createdAt: p.data().createdAt, lastOkAt: p.data().lastOkAt ?? null })),
     reviewMarks: reviews.map((r) => plain(r.data())),
   };
 }
@@ -230,12 +236,14 @@ export async function deleteAccount(
   }
 
   // Lo que es solo suyo
-  const [entries, reviews] = await Promise.all([
+  const [entries, reviews, pushSubs] = await Promise.all([
     db.collection("entries").where("uid", "==", uid).get(),
     reviewMarks(db, uid),
+    db.collection("pushSubs").where("uid", "==", uid).get(),
   ]);
   await deleteDocs(db, [
     ...entries.docs.map((d) => d.ref),
+    ...pushSubs.docs.map((d) => d.ref),
     ...reviews.map((d) => d.ref),
     db.collection("profiles").doc(uid),
     userRef,

@@ -243,3 +243,109 @@ test("borrar la cuenta: se va de todo, hereda el admin y se anonimiza el histori
   const dump = JSON.stringify((await db.collection("groups").doc("G").get()).data()) + JSON.stringify(season) + JSON.stringify(inv);
   assert.ok(!dump.includes("Ana López"));
 });
+
+// ------------------------------------------------------------------ avisos push
+const push = await import("../src/server/push.ts");
+
+test("push: cada uno según sus preferencias de push, aparte de las de email", async () => {
+  // c no quiere emails de fallecimientos pero sí avisos; b al revés
+  await db.doc("users/b").update({ pushPrefs: { deaths: false } });
+  const subs = new Map([
+    ["b", [{ id: "sb", uid: "b", endpoint: "https://push.example/b", keys: { p256dh: "k", auth: "a" } }]],
+    ["c", [{ id: "sc", uid: "c", endpoint: "https://push.example/c", keys: { p256dh: "k", auth: "a" } }]],
+  ]);
+  const box = mailbox();
+  const notes = [];
+  const s = await runNotifications(db, {
+    now: at("2027-03-02T06:00:00Z"),
+    send: box.send,
+    pushSubs: subs,
+    sendPush: async (n) => (notes.push(...n), n.length),
+    baseUrl: "https://t",
+    deaths: [{ groupId: "G", groupName: "Los de siempre", season: 2027, name: "Famoso Dos", age: 88, diedAt: "2027-03-01", owners: ["c"] }],
+  });
+  assert.equal(box.to("b@x.com").length, 1, "b: email sí");
+  assert.equal(box.to("c@x.com").length, 0, "c: email no");
+  assert.deepEqual(notes.map((n) => n.uid), ["c"], "solo c recibe el aviso");
+  const [n] = notes;
+  assert.equal(n.title, "† Famoso Dos");
+  assert.match(n.body, /\+1 para ti en «Los de siempre»/);
+  assert.match(n.url, /utm_source=push&utm_medium=push&utm_campaign=death/);
+  assert.match(n.mute, /\/api\/unsubscribe\?u=c&t=.+&k=deaths&ch=push/);
+  assert.equal(s.pushes, 1);
+});
+
+test("push: si solo sale el aviso (sin email), el recordatorio también queda hecho", async () => {
+  await set("groups/P", { name: "Push", status: "draft", season: 2028, deadline: at("2028-01-20T22:59:00Z"), creatorId: "c", settings: { maxBets: 5 } });
+  await set("groups/P/members/c", { role: "admin", joinedAt: at("2027-12-01"), points: 0, betCount: 0 });
+  await db.doc("users/c").update({ emailOptOut: true });
+  const subs = new Map([["c", [{ id: "sc", uid: "c", endpoint: "https://push.example/c", keys: { p256dh: "k", auth: "a" } }]]]);
+  const notes = [];
+  const box = mailbox();
+  await runNotifications(db, { now: at("2028-01-13T06:00:00Z"), send: box.send, pushSubs: subs, sendPush: async (n) => (notes.push(...n), n.length) });
+  assert.equal(box.to("c@x.com").length, 0, "c tiene los emails apagados");
+  const r = notes.find((n) => n.kind === "reminders");
+  assert.match(r.title, /«Push» cierra el/);
+  assert.match(r.body, /^Tu lista está vacía/);
+  assert.match(r.url, /\/dashboard\/P\/edit-list\?utm_source=push/);
+  assert.deepEqual((await get("groups/P")).remindersSent, { season: 2028, stages: ["7"] });
+});
+
+test("push: envío real a dispositivos; las suscripciones caducadas se borran", async () => {
+  await set("pushSubs/ok1", { uid: "b", endpoint: "https://push.example/ok", keys: { p256dh: "k", auth: "a" } });
+  await set("pushSubs/gone1", { uid: "b", endpoint: "https://push.example/gone", keys: { p256dh: "k", auth: "a" } });
+  const subs = await push.subscriptionsByUid(db);
+  const seen = [];
+  const delivered = await push.sendPushes(
+    db,
+    [{ uid: "b", kind: "deaths", title: "t", body: "b", url: "/x", tag: "x" }],
+    subs,
+    {
+      transport: async (sub, payload) => {
+        seen.push(JSON.parse(payload));
+        return sub.id === "gone1" ? { ok: false, gone: true, status: 410 } : { ok: true };
+      },
+    }
+  );
+  assert.equal(delivered, 1);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].title, "t");
+  assert.equal(await get("pushSubs/gone1"), undefined);
+  assert.ok((await get("pushSubs/ok1")).lastOkAt);
+});
+
+test("push: guardar y quitar dispositivos (solo los propios, con datos válidos)", async () => {
+  const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "BNc-x_y", auth: "zz-Y" } };
+  await assert.rejects(push.saveSubscription(db, "d", { endpoint: "http://inseguro", keys: sub.keys }, null), /no válida/);
+  await assert.rejects(push.saveSubscription(db, "d", { endpoint: sub.endpoint, keys: { p256dh: "<script>", auth: "a" } }, null), /no válida/);
+  const ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36";
+  const id = await push.saveSubscription(db, "d", sub, ua);
+  assert.equal((await get(`pushSubs/${id}`)).device, "Chrome · Android");
+  await push.removeSubscription(db, "b", sub.endpoint);
+  assert.ok(await get(`pushSubs/${id}`), "b no puede quitar el de d");
+  // el mismo navegador con otra cuenta: pasa a ser de la otra
+  await push.saveSubscription(db, "f", sub, ua);
+  assert.equal((await get(`pushSubs/${id}`)).uid, "f");
+  await push.removeSubscription(db, "f", sub.endpoint);
+  assert.equal(await get(`pushSubs/${id}`), undefined);
+});
+
+test("push: borrar la cuenta quita sus dispositivos y exportar los lista", async () => {
+  await set("pushSubs/dev-d", { uid: "d", endpoint: "https://push.example/d", keys: { p256dh: "k", auth: "a" }, device: "Safari · iPhone/iPad", createdAt: at("2026-12-20") });
+  const data = await exportAccount(db, "d");
+  assert.deepEqual(data.pushDevices.map((p) => p.device), ["Safari · iPhone/iPad"]);
+  assert.ok(!JSON.stringify(data.pushDevices).includes("push.example"), "sin claves ni dirección");
+  await deleteAccount(db, "d");
+  assert.equal(await get("pushSubs/dev-d"), undefined);
+});
+
+test("origen: campañas de push separadas de las de email e instalaciones anónimas", async () => {
+  const now = at("2027-02-01T10:00:00Z");
+  await recordEntry(db, { kind: "login", uid: "b", entry: { source: "push", medium: "push", campaign: "death", landing: "dashboard" }, now });
+  await recordEntry(db, { kind: "install", uid: null, entry: { source: "app", medium: "pwa", landing: "dashboard" }, now });
+  const day = await get("entryStats/2027-02-01");
+  assert.equal(day.campaign.login["push-death"], 1);
+  assert.equal(day.install.app, 1);
+  const t = await entryTotals(db, at("2027-02-01"), at("2027-02-02"));
+  assert.equal(t.install.app, 1);
+});

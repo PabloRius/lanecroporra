@@ -657,4 +657,15 @@ describe("reglas de edad, fantasmas y avisos", () => {
     await assertFails(setDoc(doc(as("root"), "entryStats/2026-12-15"), { day: "x" }));
     await assertFails(setDoc(doc(as("bob"), "entries/e2"), { uid: "bob" }));
   });
+
+  test("dispositivos con avisos push: nadie los lee ni escribe desde el cliente", async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), "pushSubs/s1"), { uid: "bob", endpoint: "https://push.example/x", keys: { p256dh: "k", auth: "a" } })
+    );
+    await assertFails(getDoc(doc(as("bob"), "pushSubs/s1")));
+    await assertFails(getDoc(doc(as("root"), "pushSubs/s1")));
+    await assertFails(setDoc(doc(as("bob"), "pushSubs/s2"), { uid: "bob", endpoint: "https://push.example/y" }));
+    // y las preferencias de push solo las cambia el servidor
+    await assertFails(updateDoc(doc(as("bob"), "users/bob"), { pushPrefs: { deaths: false } }));
+  });
 });

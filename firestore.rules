@@ -182,6 +182,10 @@ service cloud.firestore {
       allow read: if isGlobalAdmin();
       allow write: if false;
     }
+    // Dispositivos con avisos push (claves de cifrado): solo el servidor
+    match /pushSubs/{subId} {
+      allow read, write: if false;
+    }
 
     // Fallecimientos detectados (pendientes de confirmar / confirmados): solo servidor
     match /deaths/{wikidataId} {

@@ -6,7 +6,7 @@ export const metadata: Metadata = {
 
 // Cámbialo en Vercel con NEXT_PUBLIC_CONTACT_EMAIL
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "contacto@lanecroporra.com";
-const UPDATED = "14 de diciembre de 2026";
+const UPDATED = "15 de diciembre de 2026";
 
 function Section({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
   return (
@@ -89,7 +89,12 @@ export default function LegalPage() {
               estadísticas y logros) la pueden ver otros jugadores.
             </li>
             <li>
-              <strong>Preferencias:</strong> qué emails quieres recibir.
+              <strong>Preferencias:</strong> qué emails y qué avisos quieres recibir.
+            </li>
+            <li>
+              <strong>Avisos push:</strong> si los activas en un dispositivo, guardamos la dirección de entrega que
+              genera tu navegador (con sus claves de cifrado) y un nombre genérico del dispositivo, como «Chrome ·
+              Android». No guardamos ningún identificador del teléfono.
             </li>
             <li>
               <strong>Origen de tus entradas:</strong> cuando creas la cuenta o vuelves a entrar, anotamos de dónde
@@ -117,6 +122,12 @@ export default function LegalPage() {
               cualquier email.
             </li>
             <li>
+              <strong>Avisos push</strong> (los mismos tipos, salvo el resumen mensual): tu consentimiento, que das
+              al activarlos en cada dispositivo. Puedes elegir de qué te avisamos, quitar un dispositivo o
+              desactivarlos desde tu perfil, desde la propia notificación («No avisar de esto») o en los ajustes del
+              navegador.
+            </li>
+            <li>
               <strong>Saber de dónde llega la gente</strong> para decidir qué mejorar: interés legítimo, con datos
               mínimos y solo de uso interno. Puedes oponerte escribiéndonos.
             </li>
@@ -130,6 +141,10 @@ export default function LegalPage() {
             <li><strong>Google Firebase</strong>: cuentas y base de datos, con los datos guardados en Europa (Madrid).</li>
             <li><strong>Vercel</strong>: alojamiento de la web y estadísticas anónimas.</li>
             <li><strong>Resend</strong>: envío de emails.</li>
+            <li>
+              <strong>El servicio de notificaciones de tu navegador</strong> (Google, Apple, Mozilla o Microsoft, según
+              el que uses): entrega los avisos push. El contenido va cifrado y solo tu dispositivo puede leerlo.
+            </li>
           </ul>
           <p>
             Vercel y Resend son empresas de Estados Unidos. Las transferencias se amparan en el Marco de Privacidad
@@ -140,7 +155,7 @@ export default function LegalPage() {
         <Section title="8. Cuánto tiempo" id="conservacion">
           <p>
             Guardamos tus datos mientras tengas cuenta. El origen de tus entradas se borra a los 24 meses. Si borras
-            la cuenta, se elimina todo lo tuyo; en los grupos donde jugabas con más gente, tu nombre se sustituye
+            la cuenta, se elimina todo lo tuyo (también los dispositivos con avisos); en los grupos donde jugabas con más gente, tu nombre se sustituye
             por «Jugador eliminado» en el historial para no romper la partida de los demás.
           </p>
         </Section>
@@ -150,6 +165,7 @@ export default function LegalPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>cambiar tu nombre (rectificación),</li>
             <li>elegir qué emails recibir o desactivarlos todos (oposición),</li>
+            <li>elegir qué avisos push recibir y en qué dispositivos (retirar el consentimiento),</li>
             <li>descargar todos tus datos en un archivo (acceso y portabilidad),</li>
             <li>borrar tu cuenta y tus datos (supresión).</li>
           </ul>
@@ -165,7 +181,9 @@ export default function LegalPage() {
           <p>
             No usamos cookies de publicidad ni de seguimiento. Firebase guarda en tu navegador lo necesario para
             mantener tu sesión iniciada, y la app guarda algunas preferencias (como el tema claro u oscuro). El
-            origen de tu visita se guarda solo mientras tienes la pestaña abierta (sessionStorage).
+            origen de tu visita se guarda solo mientras tienes la pestaña abierta (sessionStorage). Para poder
+            instalarla como app y recibir avisos, la web instala un «service worker» que solo guarda una página de
+            «sin conexión» y los iconos.
           </p>
         </Section>
 

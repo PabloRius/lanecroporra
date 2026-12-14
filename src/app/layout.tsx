@@ -59,8 +59,10 @@ export const metadata: Metadata = {
       { url: "/favicon.ico", sizes: "any" },
       { url: "/logo.png", type: "image/png", sizes: "512x512" },
     ],
-    apple: [{ url: "/logo.png", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
+  // Pantalla completa al abrirla desde el icono en iPhone
+  appleWebApp: { capable: true, title: "Necroporra", statusBarStyle: "black" },
   robots: { index: true, follow: true },
   formatDetection: { telephone: false },
 };

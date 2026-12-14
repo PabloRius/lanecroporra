@@ -60,3 +60,41 @@ export function sanitizePrefs(input: unknown): EmailPrefs {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- push
+/**
+ * Avisos push (app instalada o navegador). Misma lógica que los emails:
+ * users/{uid}.pushPrefs guarda solo lo cambiado y pushOptOut lo apaga todo.
+ * Además hace falta tener al menos un dispositivo suscrito (pushSubs).
+ * El resumen mensual no va por push: es largo y para eso está el email.
+ */
+export const PUSH_KINDS = ["deaths", "reminders", "season"] as const;
+export type PushKind = (typeof PUSH_KINDS)[number];
+export type PushPrefs = Partial<Record<PushKind, boolean>>;
+
+export function isPushKind(k: unknown): k is PushKind {
+  return typeof k === "string" && (PUSH_KINDS as readonly string[]).includes(k);
+}
+
+type PushUserLike = { pushOptOut?: unknown; pushPrefs?: unknown; status?: unknown } | null | undefined;
+
+/** ¿Quiere avisos push de este tipo? (no mira si tiene dispositivos) */
+export function wantsPush(user: PushUserLike, kind: PushKind): boolean {
+  if (!user || user.pushOptOut === true || user.status === "banned") return false;
+  return ((user.pushPrefs ?? {}) as PushPrefs)[kind] !== false;
+}
+
+export function resolvePushPrefs(user: PushUserLike): Record<PushKind, boolean> {
+  const prefs = (user?.pushPrefs ?? {}) as PushPrefs;
+  return Object.fromEntries(PUSH_KINDS.map((k) => [k, prefs[k] !== false])) as Record<PushKind, boolean>;
+}
+
+export function sanitizePushPrefs(input: unknown): PushPrefs {
+  const out: PushPrefs = {};
+  if (!input || typeof input !== "object") return out;
+  for (const k of PUSH_KINDS) {
+    const v = (input as Record<string, unknown>)[k];
+    if (typeof v === "boolean") out[k] = v;
+  }
+  return out;
+}

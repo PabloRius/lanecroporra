@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1c1a17">
+<title>Sin conexión · La Necroporra</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font-family: Georgia, "Times New Roman", serif; background: #f4f0e6; color: #1c1a17; text-align: center; padding: 24px; box-sizing: border-box; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1a17; color: #efe9dc; } }
+  img { width: 88px; height: 88px; border-radius: 16px; }
+  h1 { font-size: 28px; margin: 20px 0 8px; }
+  p { font-family: system-ui, sans-serif; opacity: .75; margin: 0 0 24px; }
+  button { font: 600 15px system-ui, sans-serif; padding: 12px 20px; border: 2px solid currentColor; background: transparent; color: inherit; border-radius: 3px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <main>
+    <img src="/icons/icon-192.png" alt="">
+    <h1>Sin conexión</h1>
+    <p>La Necroporra necesita internet para ver tus grupos.</p>
+    <button onclick="location.reload()">Reintentar</button>
+  </main>
+</body>
+</html>

@@ -26,7 +26,7 @@ async function run(req: Request) {
   const lines: string[] = [];
   const summary = await runDaily(adminDb(), { dryRun, log: (m) => lines.push(m) });
 
-  // Emails a jugadores (fallecimientos, recordatorios, nueva temporada)
+  // Emails y avisos push a jugadores (fallecimientos, recordatorios, nueva temporada)
   const baseUrl = process.env.PUBLIC_BASE_URL || url.origin;
   const notify = await runNotifications(adminDb(), {
     dryRun,
@@ -48,8 +48,9 @@ async function run(req: Request) {
     lines.push(`📊 Resumen ${period.kind} de admin enviado a ${sent} admin(s)`);
   }
   console.log(`[daily] por ${auth.who}\n` + lines.join("\n"));
-  const { messages: _m, ...notified } = notify;
+  const { messages: _m, pushNotes: _p, ...notified } = notify;
   void _m;
+  void _p;
   return NextResponse.json({ ...summary, notified, log: lines });
 }
 

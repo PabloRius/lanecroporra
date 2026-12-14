@@ -15,6 +15,8 @@ export interface UserDoc {
   emailOptOut?: boolean;
   /** Tipos de email desactivados (lo que falta cuenta como activado). Ver lib/email-prefs */
   emailPrefs?: Partial<Record<"deaths" | "reminders" | "season" | "monthly", boolean>>;
+  pushOptOut?: boolean;
+  pushPrefs?: Partial<Record<"deaths" | "reminders" | "season", boolean>>;
   /** Origen de su alta (lo escribe el servidor) */
   signupSource?: { source: string; medium: string; campaign: string | null; landing: string };
   /** Temporada para la que ya se le mandó el aviso de "nueva temporada" */

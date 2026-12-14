@@ -84,7 +84,7 @@ export default function ProfilePage() {
           <a href="#ajustes" className="underline underline-offset-4 hover:text-foreground">
             Ajustes de la cuenta
           </a>
-          : tu nombre, qué emails recibir, descargar tus datos o borrar la cuenta.
+          : tu nombre, qué emails recibir, instalar la app y los avisos, descargar tus datos o borrar la cuenta.
         </p>
 
         {!career ? (

@@ -155,6 +155,13 @@ export async function buildAdminDigest(
         .concat(Object.entries(entries.campaign.signup ?? {}))
         .reduce<Record<string, number>>((acc, [k, v]) => ((acc[k] = (acc[k] ?? 0) + v), acc), {})
     : {};
+  const installs = entries ? Object.values(entries.install ?? {}).reduce((a, b) => a + b, 0) : 0;
+  const pushDevices = await db
+    .collection("pushSubs")
+    .count()
+    .get()
+    .then((c) => c.data().count)
+    .catch(() => 0);
 
   // Fallecimientos
   const deaths = deathsSnap.docs.map((x) => x.data());
@@ -176,6 +183,8 @@ export async function buildAdminDigest(
     pendientes: pending.length,
     confirmados: confirmed.length,
     abandonados: abandoned.length,
+    instalaciones: installs,
+    dispositivosConAvisos: pushDevices,
   };
 
   const title = `Resumen ${period.kind}: ${period.label}`;
@@ -218,12 +227,12 @@ ${
         )
         .join("")}</table>${
         Object.keys(campaigns).length
-          ? `<p style="margin:8px 0 0;color:#6b6358;font-size:12px">Entradas desde emails: ${Object.entries(campaigns)
+          ? `<p style="margin:8px 0 0;color:#6b6358;font-size:12px">Entradas desde emails y avisos: ${Object.entries(campaigns)
               .sort((a, b) => b[1] - a[1])
               .map(([k, v]) => `${esc(k)} ${v}`)
               .join(" · ")}</p>`
           : ""
-      }<p style="margin:6px 0 0;color:#6b6358;font-size:11px">Visitas: sesiones anónimas. Altas: cuentas nuevas. Vueltas: usuarios que ya existían y han entrado.</p>`
+      }<p style="margin:8px 0 0;font-size:13px">App instalada: <strong>${installs}</strong> vez/veces en el periodo · Dispositivos con avisos push: <strong>${pushDevices}</strong></p><p style="margin:6px 0 0;color:#6b6358;font-size:11px">Visitas: sesiones anónimas. Altas: cuentas nuevas. Vueltas: usuarios que ya existían y han entrado.</p>`
     : `<p style="color:#6b6358;margin:6px 0 0">Todavía no hay datos de origen.</p>`
 }
 ${h2(`Los más elegidos en ${season}`)}
@@ -251,6 +260,7 @@ ${abandoned.length ? `${h2("Grupos abandonados")}<p style="margin:6px 0 0">${aba
     "",
     "De dónde viene la gente (visitas / altas / vueltas):",
     ...sources.map((r) => `- ${r.source}: ${r.visits} / ${r.signups} / ${r.logins}`),
+    `App instalada: ${installs} · Dispositivos con avisos push: ${pushDevices}`,
     "",
     `Más elegidos en ${season}:`,
     ...top.map((t) => `- ${t.name}: ${t.n}`),

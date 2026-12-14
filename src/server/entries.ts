@@ -2,7 +2,8 @@
  * Origen de las entradas a la app.
  *
  * - entryStats/{YYYY-MM-DD}: contadores del día por origen
- *   { visit: {direct: 3, invite: 5}, signup: {...}, login: {...}, landing: {...} }
+ *   { visit: {direct: 3, invite: 5}, signup: {...}, login: {...}, install: {...}, landing: {...} }
+ *   (install: instalaciones de la app, anónimas)
  * - entries/{auto}: una fila por alta o vuelta de un usuario con sesión
  *   (uid, origen, campaña). Se borran con la cuenta.
  * - users/{uid}.signupSource: origen de su alta (solo la primera vez).
@@ -11,7 +12,7 @@
  */
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 
-export type EntryKind = "visit" | "signup" | "login";
+export type EntryKind = "visit" | "signup" | "login" | "install";
 
 const key = (v: unknown, max = 40) => {
   const s = typeof v === "string" ? v.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, max) : "";
@@ -31,7 +32,9 @@ export async function recordEntry(
   const e = (input.entry ?? {}) as Record<string, unknown>;
   const source = key(e.source);
   const medium = key(e.medium, 20);
-  const campaign = typeof e.campaign === "string" ? key(e.campaign) : null;
+  // Las campañas de push llevan delante "push-" para no mezclarlas con las de email
+  const campaign =
+    typeof e.campaign === "string" ? key(source !== "email" && source !== "unknown" ? `${source}-${e.campaign}` : e.campaign) : null;
   const landing = key(e.landing, 20);
   const day = madridDay(input.now);
 
@@ -63,7 +66,7 @@ export type EntryTotals = Record<EntryKind, Record<string, number>> & {
 
 /** Suma los contadores de [from, to) (días de Madrid). */
 export async function entryTotals(db: Firestore, from: Date, to: Date): Promise<EntryTotals> {
-  const totals: EntryTotals = { visit: {}, signup: {}, login: {}, campaign: {}, landing: {} };
+  const totals: EntryTotals = { visit: {}, signup: {}, login: {}, install: {}, campaign: {}, landing: {} };
   const snap = await db
     .collection("entryStats")
     .where("day", ">=", madridDay(from))
@@ -77,6 +80,7 @@ export async function entryTotals(db: Firestore, from: Date, to: Date): Promise<
     add(totals.visit, data.visit);
     add(totals.signup, data.signup);
     add(totals.login, data.login);
+    add(totals.install, data.install);
     add(totals.landing, data.landing);
     for (const [k, v] of Object.entries((data.campaign ?? {}) as Record<string, Record<string, number>>)) {
       totals.campaign[k] ??= {};

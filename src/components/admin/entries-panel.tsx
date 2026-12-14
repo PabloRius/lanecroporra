@@ -10,6 +10,8 @@ const LABEL: Record<string, string> = {
   direct: "Directo / WhatsApp",
   invite: "Enlace de invitación",
   email: "Nuestros emails",
+  push: "Avisos push",
+  app: "App instalada",
   google: "Google",
   bing: "Bing",
 };
@@ -19,6 +21,7 @@ export function EntriesPanel({ days = 30 }: { days?: number }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [campaigns, setCampaigns] = useState<Array<[string, number]>>([]);
   const [landing, setLanding] = useState<Array<[string, number]>>([]);
+  const [installs, setInstalls] = useState(0);
 
   useEffect(() => {
     const from = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(new Date(Date.now() - days * 86400000));
@@ -27,6 +30,7 @@ export function EntriesPanel({ days = 30 }: { days?: number }) {
         const acc = new Map<string, Row>();
         const camp = new Map<string, number>();
         const land = new Map<string, number>();
+        let inst = 0;
         const add = (kind: "visits" | "signups" | "logins", obj: Record<string, number> | undefined) => {
           for (const [s, n] of Object.entries(obj ?? {})) {
             const r = acc.get(s) ?? { source: s, visits: 0, signups: 0, logins: 0 };
@@ -43,7 +47,9 @@ export function EntriesPanel({ days = 30 }: { days?: number }) {
             for (const [c, n] of Object.entries((x.campaign?.[k] ?? {}) as Record<string, number>)) camp.set(c, (camp.get(c) ?? 0) + n);
           }
           for (const [l, n] of Object.entries((x.landing ?? {}) as Record<string, number>)) land.set(l, (land.get(l) ?? 0) + n);
+          for (const n of Object.values((x.install ?? {}) as Record<string, number>)) inst += n;
         }
+        setInstalls(inst);
         setRows([...acc.values()].sort((a, b) => b.signups + b.logins + b.visits / 10 - (a.signups + a.logins + a.visits / 10)));
         setCampaigns([...camp].sort((a, b) => b[1] - a[1]));
         setLanding([...land].sort((a, b) => b[1] - a[1]));
@@ -85,7 +91,12 @@ export function EntriesPanel({ days = 30 }: { days?: number }) {
           </table>
           <div className="space-y-5 text-sm">
             <div>
-              <p className="kicker mb-1">Entradas desde cada email</p>
+              <p className="kicker mb-1">Instalaciones de la app</p>
+              <p className="num text-2xl font-black">{installs}</p>
+              <p className="text-xs text-muted-foreground">Solo cuenta las de Chrome/Edge/Android; en iPhone no se puede saber.</p>
+            </div>
+            <div>
+              <p className="kicker mb-1">Entradas desde emails y avisos</p>
               {campaigns.length ? (
                 <ul>{campaigns.map(([c, n]) => <li key={c} className="flex justify-between"><span>{c}</span><span className="num">{n}</span></li>)}</ul>
               ) : (

@@ -1,5 +1,6 @@
 "use client";
 
+import { AppPromo } from "@/components/app-promo";
 import { ListNotices } from "@/components/list-notices";
 import { useAuth } from "@/providers/auth-provider";
 import { SidebarProvider } from "@/providers/sidebar-provider";
@@ -31,6 +32,7 @@ export function DashboardShell({
     <SidebarProvider>
       {children}
       <ListNotices />
+      <AppPromo />
     </SidebarProvider>
   );
 }

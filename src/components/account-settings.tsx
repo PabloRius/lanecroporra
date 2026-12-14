@@ -12,6 +12,7 @@ import {
 import { EMAIL_KIND_INFO, EMAIL_KINDS, resolvePrefs, type EmailKind } from "@/lib/email-prefs";
 import { auth } from "@/lib/firebase/clientApp";
 import { cn } from "@/lib/utils";
+import { PushSettings, Switch } from "@/components/push-settings";
 import { UserDoc } from "@/models/User";
 import { GoogleAuthProvider, reauthenticateWithPopup, signOut, type User } from "firebase/auth";
 import { Download, Loader2, Trash2 } from "lucide-react";
@@ -33,31 +34,7 @@ async function errorOf(res: Response) {
   return (data.message || data.error || "No se pudo guardar") as string;
 }
 
-function Switch({ checked, disabled, onChange, label }: { checked: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "relative h-6 w-11 shrink-0 rounded-full border-2 border-ink transition-colors disabled:opacity-40",
-        checked ? "bg-ink" : "bg-card"
-      )}
-    >
-      <span
-        className={cn(
-          "absolute top-0.5 h-4 w-4 rounded-full transition-all",
-          checked ? "left-[1.4rem] bg-card" : "left-0.5 bg-ink"
-        )}
-      />
-    </button>
-  );
-}
-
-/** Ajustes de la cuenta: nombre, emails, descarga de datos y borrado. */
+/** Ajustes de la cuenta: nombre, emails, app y avisos, descarga de datos y borrado. */
 export function AccountSettings({ currentUser, user, reload }: { currentUser: User; user: UserDoc; reload: () => Promise<void> }) {
   const router = useRouter();
   const [name, setName] = useState(user.displayName);
@@ -197,6 +174,8 @@ export function AccountSettings({ currentUser, user, reload }: { currentUser: Us
         </ul>
         {allOff && <p className="mt-3 text-xs text-muted-foreground">Tienes todos los emails desactivados.</p>}
       </div>
+
+      <PushSettings currentUser={currentUser} user={user} reload={reload} />
 
       {/* Datos */}
       <div className="py-6">

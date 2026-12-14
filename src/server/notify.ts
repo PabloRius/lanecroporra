@@ -12,14 +12,17 @@
  *                (users/{uid}.seasonInviteSent) y con tope diario.
  *
  * Todos respetan las preferencias (lib/email-prefs) y llevan su enlace de baja.
+ * Los tres salen también como aviso push a quien tenga algún dispositivo
+ * suscrito y no los haya desactivado (preferencias de push aparte).
  * Sin imports con alias: también se ejecuta con `node` en los tests.
  */
 import type { Firestore } from "firebase-admin/firestore";
-import { wantsEmail, type EmailKind } from "../lib/email-prefs.ts";
+import { wantsEmail, wantsPush, type EmailKind, type PushKind } from "../lib/email-prefs.ts";
 import { effectiveStatus, seasonFromDeadline } from "../lib/season.ts";
 import { sendEmails, type EmailMessage } from "./email.ts";
 import { emailLayout, esc, fmtDay, unsubscribeFooter } from "./email-layout.ts";
-import { trackedUrl, unsubscribeHeaders, unsubscribeUrl } from "./unsubscribe.ts";
+import { sendPushes, subscriptionsByUid, type PushNote, type PushSub } from "./push.ts";
+import { pushMuteUrl, trackedUrl, unsubscribeHeaders, unsubscribeUrl } from "./unsubscribe.ts";
 
 const DAY = 86400_000;
 /** "Una semana antes": se manda el primer día que falten 8 días o menos */
@@ -47,6 +50,9 @@ export type NotifyOptions = {
   deaths?: DeathNotice[];
   /** para tests: sustituye el envío */
   send?: (messages: EmailMessage[]) => Promise<number>;
+  /** para tests: dispositivos suscritos y envío de push */
+  pushSubs?: Map<string, PushSub[]>;
+  sendPush?: (notes: PushNote[]) => Promise<number>;
   seasonCap?: number;
 };
 
@@ -55,7 +61,9 @@ export type NotifySummary = {
   reminders: number;
   remindedGroups: string[];
   season: number;
+  pushes: number;
   messages: EmailMessage[];
+  pushNotes: PushNote[];
 };
 
 function toDate(v: unknown): Date | null {
@@ -74,7 +82,9 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
   const log = opts.log ?? (() => {});
   const dryRun = !!opts.dryRun;
   const send = opts.send ?? ((m: EmailMessage[]) => sendEmails(m, log));
-  const summary: NotifySummary = { deaths: 0, reminders: 0, remindedGroups: [], season: 0, messages: [] };
+  const summary: NotifySummary = { deaths: 0, reminders: 0, remindedGroups: [], season: 0, pushes: 0, messages: [], pushNotes: [] };
+  const subsByUid = opts.pushSubs ?? (await subscriptionsByUid(db));
+  const sendPush = opts.sendPush ?? ((n: PushNote[]) => sendPushes(db, n, subsByUid, { log, now }));
 
   // ---------------------------------------------------------------- carga
   const groupsSnap = await db.collection("groups").get();
@@ -123,6 +133,11 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
   };
 
   const messages: EmailMessage[] = [];
+  const pushes: PushNote[] = [];
+  const canPush = (u: UserRow | null, kind: PushKind) => !!u && (subsByUid.get(u.uid)?.length ?? 0) > 0 && wantsPush(u.data, kind);
+  const pushUrl = (path: string, campaign: string) => trackedUrl(baseUrl, path, campaign, "push");
+  const note = (u: UserRow, kind: PushKind, n: Omit<PushNote, "uid" | "kind" | "mute">) =>
+    pushes.push({ uid: u.uid, kind, mute: pushMuteUrl(baseUrl, u.uid, kind), ...n });
 
   // ---------------------------------------------------------- 1. fallecimientos
   const deaths = opts.deaths ?? [];
@@ -137,7 +152,9 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
     }
     for (const [uid, list] of byUser) {
       const u = await getUser(uid);
-      if (!wantsEmail(u?.data, "deaths")) continue;
+      const byEmail = wantsEmail(u?.data, "deaths");
+      const byPush = canPush(u, "deaths");
+      if (!byEmail && !byPush) continue;
       const items = await Promise.all(
         list.map(async (d) => ({ ...d, ownerNames: await Promise.all(d.owners.map(nameOf)), mine: d.owners.includes(uid) }))
       );
@@ -148,7 +165,19 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
           ? `† ${distinct[0]}${mine.length ? ": +1 para ti" : ` · novedades en «${items[0].groupName}»`}`
           : `† ${distinct.length} fallecimientos en tus grupos${mine.length ? " (y sumas puntos)" : ""}`;
       const groupUrl = (gid: string) => trackedUrl(baseUrl, `/dashboard/${gid}`, "death");
-      messages.push(
+      if (byPush) {
+        const first = items[0];
+        const only = distinct.length === 1;
+        note(u!, "deaths", {
+          title: only ? `† ${distinct[0]}` : `† ${distinct.length} fallecimientos en tus grupos`,
+          body: only
+            ? `${first.mine ? "+1 para ti" : `+1 para ${first.ownerNames.join(", ")}`} en «${first.groupName}»${items.length > 1 ? ` y ${items.length - 1} grupo(s) más` : ""}.`
+            : `${distinct.slice(0, 3).join(", ")}${distinct.length > 3 ? "…" : ""}.${mine.length ? " Sumas puntos." : ""}`,
+          url: pushUrl(`/dashboard/${(mine[0] ?? first).groupId}`, "death"),
+          tag: `death-${(mine[0] ?? first).groupId}`,
+        });
+      }
+      if (byEmail) messages.push(
         personal(u!, "deaths", subject, (baja) => ({
           html: emailLayout({
             kicker: "La Necroporra · Esquela",
@@ -172,7 +201,7 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
               .join("\n") + `\n\nVer la clasificación: ${groupUrl(items[0].groupId)}\n\nNo quiero estos emails: ${baja}`,
         }))
       );
-      summary.deaths += 1;
+      if (byEmail) summary.deaths += 1;
     }
     log(`✉️  Fallecimientos: ${summary.deaths} email(s)`);
   }
@@ -198,7 +227,9 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
   }
   for (const [uid, list] of reminderByUser) {
     const u = await getUser(uid);
-    if (!wantsEmail(u?.data, "reminders")) continue;
+    const byEmail = wantsEmail(u?.data, "reminders");
+    const byPush = canPush(u, "reminders");
+    if (!byEmail && !byPush) continue;
     const soonest = list.reduce((a, b) => (a.group.deadline <= b.group.deadline ? a : b));
     const when = soonest.stage === "1" ? "mañana" : `el ${fmtDay(soonest.group.deadline)}`;
     const subject =
@@ -208,7 +239,16 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
     const editUrl = (gid: string) => trackedUrl(baseUrl, `/dashboard/${gid}/edit-list`, `reminder-${soonest.stage}`);
     const status = (p: Pending) =>
       p.have === 0 ? "tu lista está vacía" : `llevas ${p.have} de ${p.group.maxBets} famosos`;
-    messages.push(
+    if (byPush) {
+      const st = status(soonest);
+      note(u!, "reminders", {
+        title: list.length === 1 ? `⏳ «${soonest.group.name}» cierra ${when}` : `⏳ ${list.length} grupos cierran pronto`,
+        body: `${st.charAt(0).toUpperCase()}${st.slice(1)}. Después del cierre no se puede cambiar.`,
+        url: pushUrl(`/dashboard/${soonest.group.id}/edit-list`, `reminder-${soonest.stage}`),
+        tag: `reminder-${soonest.group.id}`,
+      });
+    }
+    if (byEmail) messages.push(
       personal(u!, "reminders", subject, (baja) => ({
         html: emailLayout({
           kicker: "La Necroporra · Cierre de listas",
@@ -231,7 +271,7 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
           `\n\nNo quiero estos recordatorios: ${baja}`,
       }))
     );
-    summary.reminders += 1;
+    if (byEmail) summary.reminders += 1;
   }
   if (stagedGroups.length) log(`✉️  Recordatorios de cierre: ${summary.reminders} email(s) (${stagedGroups.length} grupo(s))`);
 
@@ -251,7 +291,7 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
         const created = toDate(d.data().createdAt);
         return !created || now.getTime() - created.getTime() > 2 * DAY; // a los recién llegados no
       })
-      .filter((d) => wantsEmail(d.data(), "season"))
+      .filter((d) => wantsEmail(d.data(), "season") || canPush({ uid: d.id, data: d.data() }, "season"))
       .sort((a, b) => (toDate(b.data().createdAt)?.getTime() ?? 0) - (toDate(a.data().createdAt)?.getTime() ?? 0))
       .slice(0, cap);
     for (const d of candidates) {
@@ -259,7 +299,15 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
       const createUrl = trackedUrl(baseUrl, "/dashboard/create-group", "season");
       const homeUrl = trackedUrl(baseUrl, "/dashboard", "season");
       const first = String(u.data.displayName ?? "").split(" ")[0];
-      messages.push(
+      if (canPush(u, "season")) {
+        note(u, "season", {
+          title: `Temporada ${targetSeason} abierta 💀`,
+          body: "Monta tu grupo, elige a tus famosos y pásale el enlace a tus amigos.",
+          url: pushUrl("/dashboard/create-group", "season"),
+          tag: `season-${targetSeason}`,
+        });
+      }
+      if (wantsEmail(u.data, "season")) messages.push(
         personal(u, "season", `La temporada ${targetSeason} ya está abierta 💀`, (baja) => ({
           html: emailLayout({
             kicker: `La Necroporra · Temporada ${targetSeason}`,
@@ -276,24 +324,22 @@ export async function runNotifications(db: Firestore, opts: NotifyOptions = {}):
       seasonSent.push(d.id);
     }
     summary.season = seasonSent.length;
-    if (seasonSent.length) log(`✉️  Nueva temporada ${targetSeason}: ${seasonSent.length} email(s) (tope ${cap}/día)`);
+    if (seasonSent.length) log(`✉️  Nueva temporada ${targetSeason}: ${seasonSent.length} aviso(s) (tope ${cap}/día)`);
   }
 
   summary.messages = messages;
+  summary.pushNotes = pushes;
   summary.remindedGroups = stagedGroups.map((s) => `${s.group.name} (${s.stage === "1" ? "1 día" : "7 días"})`);
-  if (dryRun || !messages.length) {
-    if (!dryRun) {
-      // Nadie a quien avisar, pero el aviso de ese grupo ya está "hecho"
-      await markReminders();
-    }
-    return summary;
-  }
+  if (dryRun) return summary;
 
-  const sent = await send(messages);
-  if (sent === 0) {
-    log("⚠️  No se envió ningún email; se reintentará mañana");
+  const sent = messages.length ? await send(messages) : 0;
+  const pushed = pushes.length ? await sendPush(pushes) : 0;
+  summary.pushes = pushed;
+  if ((messages.length || pushes.length) && sent === 0 && pushed === 0) {
+    log("⚠️  No salió ningún email ni aviso; se reintentará mañana");
     return summary;
   }
+  // (sin nadie a quien avisar, el aviso de ese grupo también queda "hecho")
   await markReminders();
   const batch = db.batch();
   for (const uid of seasonSent) batch.update(db.collection("users").doc(uid), { seasonInviteSent: targetSeason });
