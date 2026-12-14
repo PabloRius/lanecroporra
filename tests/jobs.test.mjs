@@ -328,14 +328,14 @@ test("cada email lleva su enlace de baja firmado y la cabecera de un clic", asyn
   const { validUnsubscribeToken } = await import("../src/server/unsubscribe.ts");
   const { messages } = await buildMonthlyDigests(db, { now: at("2028-01-01T09:00:00Z") });
   for (const m of messages) {
-    const link = m.text.match(/\/baja\?u=([^&\s]+)&t=([^\s]+)/);
+    const link = m.text.match(/\/baja\?u=([^&\s]+)&t=([^&\s]+)&k=monthly/);
     assert.ok(link, "sin enlace de baja");
     assert.ok(validUnsubscribeToken(decodeURIComponent(link[1]), link[2]));
     assert.match(m.headers["List-Unsubscribe"], /\/api\/unsubscribe\?u=/);
     assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   }
   const u1 = messages.find((m) => m.to === "u1@x.com");
-  const t = u1.text.match(/&t=([^\s]+)/)[1];
+  const t = u1.text.match(/&t=([^&\s]+)/)[1];
   assert.equal(validUnsubscribeToken("u3", t), false, "el token de u1 no sirve para u3");
 });
 

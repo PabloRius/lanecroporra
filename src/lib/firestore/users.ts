@@ -68,7 +68,7 @@ export async function resolveUserId(uid: string): Promise<string | null> {
  * Crea el documento privado del usuario (si no existe) y sincroniza su
  * perfil público. Se llama en cada inicio de sesión.
  */
-export async function createUser(authUser: User) {
+export async function createUser(authUser: User): Promise<{ created: boolean }> {
   const userRef = doc(db, "users", authUser.uid);
   const snap = await getDoc(userRef);
   const displayName = (
@@ -93,7 +93,11 @@ export async function createUser(authUser: User) {
     await setDoc(userRef, newUser);
   }
 
-  await ensureProfile(authUser.uid, displayName, authUser.photoURL);
+  // El nombre que se muestra es el que eligió el usuario (users.displayName),
+  // no el de Google, que solo se usa la primera vez.
+  const chosen = snap.exists() ? ((snap.data().displayName as string) || displayName) : displayName;
+  await ensureProfile(authUser.uid, chosen, authUser.photoURL);
+  return { created: !snap.exists() };
 }
 
 export async function ensureProfile(

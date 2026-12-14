@@ -11,8 +11,14 @@ export interface UserDoc {
   victories?: number;
   createdGroupsCount?: number;
   lastDeletedGroupId?: string;
-  /** No quiere recibir el resumen mensual por email */
+  /** Interruptor general: no quiere ningún email */
   emailOptOut?: boolean;
+  /** Tipos de email desactivados (lo que falta cuenta como activado). Ver lib/email-prefs */
+  emailPrefs?: Partial<Record<"deaths" | "reminders" | "season" | "monthly", boolean>>;
+  /** Origen de su alta (lo escribe el servidor) */
+  signupSource?: { source: string; medium: string; campaign: string | null; landing: string };
+  /** Temporada para la que ya se le mandó el aviso de "nueva temporada" */
+  seasonInviteSent?: number;
   /** Avisos de famosos quitados de tus listas (los escribe el servidor) */
   listNotices?: Array<{
     groupId: string;

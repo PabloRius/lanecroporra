@@ -64,6 +64,8 @@ export type DailySummary = {
   rolled: string[];
   profiles: number;
   writes: number;
+  /** fallecimientos confirmados en esta ejecución (para los emails) */
+  deathEvents: Array<{ groupId: string; groupName: string; season: number; name: string; age: number | null; diedAt: string | null; owners: string[] }>;
 };
 
 type Doc = { ref: DocumentReference; data: Record<string, unknown> };
@@ -154,7 +156,7 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
   const w = makeWriter(db, dryRun);
   const summary: DailySummary = {
     dryRun, groups: 0, closed: [], trimmed: [], checked: 0, pending: [], confirmed: [], rejected: [],
-    pointChanges: 0, newEvents: 0, finalized: [], rolled: [], profiles: 0, writes: 0,
+    pointChanges: 0, newEvents: 0, finalized: [], rolled: [], profiles: 0, writes: 0, deathEvents: [],
   };
 
   // ------------------------------------------------------------------ carga
@@ -408,6 +410,10 @@ export async function runDaily(db: Firestore, opts: DailyOptions = {}): Promise<
       w.set(ref, data);
       if (fresh) {
         summary.newEvents += 1;
+        summary.deathEvents.push({
+          groupId: g.id, groupName: g.name, season, name: bet.name,
+          age: bet.age ?? null, diedAt: bet.diedAt ?? null, owners,
+        });
         g.dirty.lastEventAt = now;
         g.log.push(`💀 ${bet.name} ha fallecido`);
         log(`💀 ${g.name} (${season}): ${bet.name} → +1 para ${owners.length} jugador(es)`);

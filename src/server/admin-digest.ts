@@ -9,6 +9,7 @@
 import type { Firestore } from "firebase-admin/firestore";
 import type { EmailMessage } from "./email.ts";
 import { isAbandoned } from "../lib/abandoned.ts";
+import { entryRows, entryTotals } from "./entries.ts";
 import { effectiveStatus, seasonFromDeadline, upcomingSeason } from "../lib/season.ts";
 
 const MONTHS = [
@@ -146,6 +147,15 @@ export async function buildAdminDigest(
   }
   const top = [...picks.values()].sort((a, b) => b.n - a.n).slice(0, 10);
 
+  // De dónde viene la gente
+  const entries = await entryTotals(db, since, until).catch(() => null);
+  const sources = entries ? entryRows(entries).slice(0, 12) : [];
+  const campaigns = entries
+    ? Object.entries(entries.campaign.login ?? {})
+        .concat(Object.entries(entries.campaign.signup ?? {}))
+        .reduce<Record<string, number>>((acc, [k, v]) => ((acc[k] = (acc[k] ?? 0) + v), acc), {})
+    : {};
+
   // Fallecimientos
   const deaths = deathsSnap.docs.map((x) => x.data());
   const pending = deaths.filter((x) => x.status === "pending").map((x) => x.name as string);
@@ -198,6 +208,24 @@ ${h2("Grupos nuevos")}
 ${list(newGroups.map((g) => `${g.name} — de ${g.creator}, ${g.members} ${g.members === 1 ? "miembro" : "miembros"}`), "Ninguno.")}
 ${h2("Altas nuevas")}
 ${list(newUsers.slice(0, 30).map((u) => `${u.name}${u.groups ? ` (${u.groups} ${u.groups === 1 ? "grupo" : "grupos"})` : " — sin grupo"}`), "Nadie nuevo.")}
+${h2("De dónde viene la gente")}
+${
+  sources.length
+    ? `<table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b6358;text-align:right"><td style="text-align:left">Origen</td><td>Visitas</td><td>Altas</td><td>Vueltas</td></tr>${sources
+        .map(
+          (r) =>
+            `<tr style="text-align:right"><td style="text-align:left;padding:3px 0;border-bottom:1px solid #e4ddd0">${esc(r.source)}</td><td style="border-bottom:1px solid #e4ddd0">${r.visits}</td><td style="border-bottom:1px solid #e4ddd0;font-weight:bold">${r.signups}</td><td style="border-bottom:1px solid #e4ddd0">${r.logins}</td></tr>`
+        )
+        .join("")}</table>${
+        Object.keys(campaigns).length
+          ? `<p style="margin:8px 0 0;color:#6b6358;font-size:12px">Entradas desde emails: ${Object.entries(campaigns)
+              .sort((a, b) => b[1] - a[1])
+              .map(([k, v]) => `${esc(k)} ${v}`)
+              .join(" · ")}</p>`
+          : ""
+      }<p style="margin:6px 0 0;color:#6b6358;font-size:11px">Visitas: sesiones anónimas. Altas: cuentas nuevas. Vueltas: usuarios que ya existían y han entrado.</p>`
+    : `<p style="color:#6b6358;margin:6px 0 0">Todavía no hay datos de origen.</p>`
+}
 ${h2(`Los más elegidos en ${season}`)}
 ${list(top.map((t) => `${t.name} — ${t.n} ${t.n === 1 ? "lista" : "listas"}`), "Aún no hay listas.")}
 ${h2("Fallecimientos")}
@@ -220,6 +248,9 @@ ${abandoned.length ? `${h2("Grupos abandonados")}<p style="margin:6px 0 0">${aba
     "",
     "Grupos nuevos:",
     ...newGroups.map((g) => `- ${g.name} (de ${g.creator}, ${g.members} miembros)`),
+    "",
+    "De dónde viene la gente (visitas / altas / vueltas):",
+    ...sources.map((r) => `- ${r.source}: ${r.visits} / ${r.signups} / ${r.logins}`),
     "",
     `Más elegidos en ${season}:`,
     ...top.map((t) => `- ${t.name}: ${t.n}`),

@@ -4,7 +4,8 @@
  */
 import type { Firestore } from "firebase-admin/firestore";
 import type { EmailMessage } from "./email.ts";
-import { oneClickUrl, unsubscribeUrl } from "./unsubscribe.ts";
+import { wantsEmail } from "../lib/email-prefs.ts";
+import { trackedUrl, unsubscribeHeaders, unsubscribeUrl } from "./unsubscribe.ts";
 
 const MONTHS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -108,7 +109,7 @@ export async function buildMonthlyDigests(
       table.slice(0, 5).map(async (t) => ({ name: await nameOf(t.uid), points: t.points }))
     );
 
-    const url = `${baseUrl}/dashboard/${g.id}`;
+    const url = trackedUrl(baseUrl, `/dashboard/${g.id}`, "monthly");
     const subject =
       (test ? "[Prueba] " : "") +
       `💀 ${lines.length === 1 ? "Novedades" : `${lines.length} novedades`} en «${group.name}»`;
@@ -129,25 +130,22 @@ ${lines
 ${top.map((t, i) => `<tr><td style="padding:4px 0;color:#6b6358">${i + 1}</td><td>${esc(t.name)}</td><td style="text-align:right;font-weight:bold">${t.points}</td></tr>`).join("")}
 </table>
 <p style="margin:24px 0 0"><a href="${url}" style="display:inline-block;background:#1c1a17;color:#f4f0e6;padding:12px 20px;text-decoration:none;font-family:Arial,sans-serif;font-weight:bold">Ver el grupo</a></p>
-<p style="font-family:Arial,sans-serif;font-size:11px;color:#6b6358;margin-top:24px">Recibes este resumen porque juegas en este grupo y alguien sumó puntos en ${monthName}. <a href="__BAJA__" style="color:#6b6358">Darme de baja de todos los emails</a> · <a href="${baseUrl}/legal" style="color:#6b6358">Privacidad</a></p>
+<p style="font-family:Arial,sans-serif;font-size:11px;color:#6b6358;margin-top:24px">Recibes este resumen porque juegas en este grupo y alguien sumó puntos en ${monthName}. <a href="__BAJA__" style="color:#6b6358">No quiero este resumen</a> · <a href="${baseUrl}/profile" style="color:#6b6358">Elegir qué emails recibir</a> · <a href="${baseUrl}/legal" style="color:#6b6358">Privacidad</a></p>
 </div></body></html>`;
     const text =
       `${group.name} — ${monthName}\n\n` +
       lines.map((l) => `† ${l.name}${l.diedAt ? ` (${l.diedAt})` : ""}: +1 para ${l.owners.join(", ")}`).join("\n") +
       `\n\nClasificación ${season}:\n` +
       top.map((t, i) => `${i + 1}. ${t.name} — ${t.points}`).join("\n") +
-      `\n\nVer el grupo: ${url}\nDarme de baja de todos los emails: __BAJA__`;
+      `\n\nVer el grupo: ${url}\nNo quiero este resumen: __BAJA__`;
 
     // Cada destinatario lleva su propio enlace de baja firmado
     const personal = (uid: string, to: string): EmailMessage => ({
       to,
       subject,
-      html: html.replace("__BAJA__", unsubscribeUrl(baseUrl, uid)),
-      text: text.replace("__BAJA__", unsubscribeUrl(baseUrl, uid)),
-      headers: {
-        "List-Unsubscribe": `<${oneClickUrl(baseUrl, uid)}>`,
-        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-      },
+      html: html.replace("__BAJA__", unsubscribeUrl(baseUrl, uid, "monthly")),
+      text: text.replace("__BAJA__", unsubscribeUrl(baseUrl, uid, "monthly")),
+      headers: unsubscribeHeaders(baseUrl, uid, "monthly"),
     });
 
     if (test) {
@@ -159,8 +157,8 @@ ${top.map((t, i) => `<tr><td style="padding:4px 0;color:#6b6358">${i + 1}</td><t
     const members = await g.ref.collection("members").get();
     for (const m of members.docs) {
       const u = (await db.collection("users").doc(m.id).get()).data();
-      if (!u?.email || u.emailOptOut) continue;
-      messages.push(personal(m.id, u.email));
+      if (!wantsEmail(u, "monthly")) continue;
+      messages.push(personal(m.id, u!.email));
     }
     log(`✉️  ${group.name}: ${lines.length} novedades → ${members.size} miembros`);
   }

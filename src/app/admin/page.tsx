@@ -1,5 +1,6 @@
 "use client";
 
+import { EntriesPanel } from "@/components/admin/entries-panel";
 import { Input } from "@/components/ui/input";
 import { formatDate, timeAgo, toDate } from "@/lib/dates";
 import { getAllArchives, updateUserAdminFields } from "@/lib/firestore/admin";
@@ -242,6 +243,8 @@ export default function AdminPage() {
               />
               <Kpi label="Fallecidos" value={stats.deaths} sub="que puntúan ahora" accent />
             </dl>
+
+            <EntriesPanel />
 
             {/* Mantenimiento */}
             <section className="grid gap-4 py-8 md:grid-cols-2 xl:grid-cols-3">

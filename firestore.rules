@@ -173,6 +173,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Origen de las entradas a la app: lo escribe el servidor, lo ven los admins
+    match /entryStats/{day} {
+      allow read: if isGlobalAdmin();
+      allow write: if false;
+    }
+    match /entries/{entryId} {
+      allow read: if isGlobalAdmin();
+      allow write: if false;
+    }
+
     // Fallecimientos detectados (pendientes de confirmar / confirmados): solo servidor
     match /deaths/{wikidataId} {
       allow read: if isGlobalAdmin();

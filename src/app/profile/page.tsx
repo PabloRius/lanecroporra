@@ -1,11 +1,11 @@
 "use client";
 
+import { AccountSettings } from "@/components/account-settings";
 import { Achievements } from "@/components/achievements";
 import { ACHIEVEMENT_ORDER } from "@/lib/career";
 import { formatDate } from "@/lib/dates";
 import { auth } from "@/lib/firebase/clientApp";
 import { Career, getCareer } from "@/lib/firestore/stats";
-import { setEmailOptOut } from "@/lib/firestore/users";
 import { cn } from "@/lib/utils";
 import { isGlobalAdmin } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
@@ -14,7 +14,6 @@ import { Loader2, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -81,33 +80,12 @@ export default function ProfilePage() {
           </button>
         </header>
 
-        <label className="flex cursor-pointer items-start gap-3 border-b border-ink py-4 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4 accent-[var(--blood)]"
-            checked={!user.emailOptOut}
-            onChange={async (e) => {
-              // Leer antes de esperar: la casilla es controlada y vuelve a su valor
-              const wantsEmails = e.target.checked;
-              try {
-                await setEmailOptOut(currentUser.uid, !wantsEmails);
-                await reloadUserDoc();
-                toast.success(wantsEmails ? "Recibirás el resumen mensual" : "No te mandaremos más emails");
-              } catch {
-                toast.error("No se pudo guardar");
-              }
-            }}
-          />
-          <span>
-            <strong>Resumen mensual por email.</strong>{" "}
-            <span className="text-muted-foreground">
-              Un email por grupo, solo los meses en que alguien de ese grupo suma
-              puntos, a {user.email}. Desmárcalo para no recibir ningún email de la
-              app; puedes volver a activarlo cuando quieras.{" "}
-              <a href="/legal" className="underline underline-offset-4">Privacidad</a>
-            </span>
-          </span>
-        </label>
+        <p className="border-b border-ink py-3 text-sm text-muted-foreground">
+          <a href="#ajustes" className="underline underline-offset-4 hover:text-foreground">
+            Ajustes de la cuenta
+          </a>
+          : tu nombre, qué emails recibir, descargar tus datos o borrar la cuenta.
+        </p>
 
         {!career ? (
           <div className="flex justify-center py-16">
@@ -218,6 +196,8 @@ export default function ProfilePage() {
             </div>
           </>
         )}
+
+        <AccountSettings currentUser={currentUser} user={user} reload={reloadUserDoc} />
       </div>
     </main>
   );

@@ -643,4 +643,18 @@ describe("reglas de edad, fantasmas y avisos", () => {
     // y no puede crearlos de la nada
     await assertFails(updateDoc(doc(as("carol"), "users/carol"), { listNotices: [notice] }));
   });
+
+  test("origen de las entradas: solo lo lee un admin y nadie lo escribe desde el cliente", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "entryStats/2026-12-14"), { day: "2026-12-14", visit: { direct: 1 } });
+      await setDoc(doc(ctx.firestore(), "entries/e1"), { uid: "bob", kind: "login", source: "email" });
+    });
+    await assertSucceeds(getDoc(doc(as("root"), "entryStats/2026-12-14")));
+    await assertSucceeds(getDoc(doc(as("root"), "entries/e1")));
+    await assertFails(getDoc(doc(as("bob"), "entries/e1")));
+    await assertFails(getDoc(doc(as("bob"), "entryStats/2026-12-14")));
+    await assertFails(getDoc(doc(anon(), "entryStats/2026-12-14")));
+    await assertFails(setDoc(doc(as("root"), "entryStats/2026-12-15"), { day: "x" }));
+    await assertFails(setDoc(doc(as("bob"), "entries/e2"), { uid: "bob" }));
+  });
 });

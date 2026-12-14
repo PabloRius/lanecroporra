@@ -29,11 +29,28 @@ export function validUnsubscribeToken(uid: string, token: string): boolean {
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
-export function unsubscribeUrl(baseUrl: string, uid: string) {
-  return `${baseUrl}/baja?u=${encodeURIComponent(uid)}&t=${unsubscribeToken(uid)}`;
+const kindParam = (kind?: string) => (kind ? `&k=${encodeURIComponent(kind)}` : "");
+
+/** Página de baja. Con `kind`, propone dejar solo ese tipo de email. */
+export function unsubscribeUrl(baseUrl: string, uid: string, kind?: string) {
+  return `${baseUrl}/baja?u=${encodeURIComponent(uid)}&t=${unsubscribeToken(uid)}${kindParam(kind)}`;
 }
 
 /** Endpoint para el botón "cancelar suscripción" del cliente de correo (RFC 8058). */
-export function oneClickUrl(baseUrl: string, uid: string) {
-  return `${baseUrl}/api/unsubscribe?u=${encodeURIComponent(uid)}&t=${unsubscribeToken(uid)}`;
+export function oneClickUrl(baseUrl: string, uid: string, kind?: string) {
+  return `${baseUrl}/api/unsubscribe?u=${encodeURIComponent(uid)}&t=${unsubscribeToken(uid)}${kindParam(kind)}`;
+}
+
+/** Cabeceras de baja en un clic para un email de tipo `kind`. */
+export function unsubscribeHeaders(baseUrl: string, uid: string, kind?: string): Record<string, string> {
+  return {
+    "List-Unsubscribe": `<${oneClickUrl(baseUrl, uid, kind)}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
+}
+
+/** Enlace a la app marcado con su origen, para saber qué emails traen gente. */
+export function trackedUrl(baseUrl: string, path: string, campaign: string) {
+  const sep = path.includes("?") ? "&" : "?";
+  return `${baseUrl}${path}${sep}utm_source=email&utm_medium=email&utm_campaign=${encodeURIComponent(campaign)}`;
 }

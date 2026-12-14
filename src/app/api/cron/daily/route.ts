@@ -3,6 +3,8 @@ import { authorize } from "@/server/authorize";
 import { adminDigestPeriod, adminRecipients, buildAdminDigest, digestMessages } from "@/server/admin-digest";
 import { runDaily } from "@/server/daily";
 import { sendEmails } from "@/server/email";
+import { runNotifications } from "@/server/notify";
+import { purgeOldEntries } from "@/server/entries";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -24,6 +26,20 @@ async function run(req: Request) {
   const lines: string[] = [];
   const summary = await runDaily(adminDb(), { dryRun, log: (m) => lines.push(m) });
 
+  // Emails a jugadores (fallecimientos, recordatorios, nueva temporada)
+  const baseUrl = process.env.PUBLIC_BASE_URL || url.origin;
+  const notify = await runNotifications(adminDb(), {
+    dryRun,
+    baseUrl,
+    deaths: summary.deathEvents,
+    log: (m) => lines.push(m),
+  });
+
+  if (!dryRun) {
+    const purged = await purgeOldEntries(adminDb(), new Date()).catch(() => 0);
+    if (purged) lines.push(`🧹 ${purged} entradas de más de 24 meses borradas`);
+  }
+
   // Resumen para admins: solo desde el cron (nunca al pulsar el botón, para no duplicar)
   const period = auth.who === "cron" && !dryRun ? adminDigestPeriod(new Date()) : null;
   if (period) {
@@ -32,7 +48,9 @@ async function run(req: Request) {
     lines.push(`📊 Resumen ${period.kind} de admin enviado a ${sent} admin(s)`);
   }
   console.log(`[daily] por ${auth.who}\n` + lines.join("\n"));
-  return NextResponse.json({ ...summary, log: lines });
+  const { messages: _m, ...notified } = notify;
+  void _m;
+  return NextResponse.json({ ...summary, notified, log: lines });
 }
 
 // Si algo falla, devolver el motivo (lo ve el admin en el panel y queda en los logs)

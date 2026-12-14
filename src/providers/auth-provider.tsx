@@ -1,5 +1,6 @@
 "use client";
 
+import { captureEntry, trackLogin, trackVisit } from "@/lib/attribution";
 import { auth } from "@/lib/firebase/clientApp";
 import { createUser, getUserById } from "@/lib/firestore/users";
 import { UserDoc } from "@/models/User";
@@ -33,13 +34,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Origen de la visita: se anota antes de que cambie la URL
+    captureEntry();
+    trackVisit();
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setLoading(true);
       setCurrentUser(user);
       if (user) {
         try {
           // Crea users/{uid} la primera vez y sincroniza el perfil público
-          await createUser(user);
+          const { created } = await createUser(user);
+          trackLogin(user.uid, () => user.getIdToken(), created);
           setUserDoc(await getUserById(user.uid));
         } catch (err) {
           console.error("Error cargando el usuario", err);
