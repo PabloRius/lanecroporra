@@ -17,7 +17,7 @@ import { toast } from "sonner";
 
 export default function CreateGroup() {
   const router = useRouter();
-  const { currentUser } = useAuth();
+  const { currentUser, userDoc } = useAuth();
   const { reloadGroups } = useSidebar();
 
   const season = upcomingSeason();
@@ -65,6 +65,25 @@ export default function CreateGroup() {
       setCreating(false);
     }
   };
+
+  if (userDoc?.groupBan) {
+    return (
+      <div className="paper min-h-full px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-2xl">
+          <Link href="/dashboard" className="kicker inline-flex items-center gap-1 hover:text-foreground">
+            <ArrowLeft className="h-3 w-3" /> Mis grupos
+          </Link>
+          <h1 className="mt-3 text-4xl font-black sm:text-5xl">No puedes crear grupos</h1>
+          <p className="mt-3 text-muted-foreground">
+            Tu cuenta tiene bloqueada la creación de grupos
+            {userDoc.groupBan.groupName ? ` por el nombre del grupo «${userDoc.groupBan.groupName}»` : ""}. Puedes seguir
+            jugando en los grupos de otros. Si crees que es un error, escríbenos a través de la{" "}
+            <Link href="/legal#privacidad" className="underline underline-offset-4">página legal</Link>.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="paper min-h-full px-4 py-6 sm:px-6 lg:px-8">

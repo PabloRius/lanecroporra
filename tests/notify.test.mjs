@@ -349,3 +349,80 @@ test("origen: campañas de push separadas de las de email e instalaciones anóni
   const t = await entryTotals(db, at("2027-02-01"), at("2027-02-02"));
   assert.equal(t.install.app, 1);
 });
+
+// ------------------------------------------------------------------ moderación
+const mod = await import("../src/server/moderation.ts");
+
+test("moderación: aviso al creador, recordatorios al admin, sanción y desbloqueo", async () => {
+  await db.doc("users/e").update({ role: "admin" });
+  await db.doc("users/b").update({ groups: ["G"] });
+  const t0 = at("2027-04-01T10:00:00Z");
+  const box = mailbox();
+  const pushes = [];
+  const sendPush = async (n) => (pushes.push(...n), n.length);
+
+  // 1. aviso
+  const g = (await get("groups/G")).name;
+  const r = await mod.warnGroup(db, { groupId: "G", reason: "Nombre no permitido.", days: 3, by: "e" }, { now: t0, send: box.send, sendPush, baseUrl: "https://t" });
+  assert.equal(r.deadline.toISOString(), "2027-04-04T10:00:00.000Z");
+  const m = (await get("groups/G")).moderation;
+  assert.equal(m.status, "warned");
+  assert.equal(m.originalName, g);
+  const creator = (await get("groups/G")).creatorId;
+  const notice = (await get(`users/${creator}`)).moderationNotices.G;
+  assert.equal(notice.groupName, g);
+  assert.equal(notice.reason, "Nombre no permitido.");
+  const [mail] = box.to(`${creator}@x.com`);
+  assert.match(mail.subject, /Tienes que cambiar el nombre/);
+  assert.match(mail.html, /borraremos el grupo/);
+  assert.equal(pushes[0].uid, creator);
+
+  // 2. antes del plazo y sin cambios: nada para el admin
+  const quiet = mailbox();
+  assert.equal((await mod.moderationReminders(db, { now: at("2027-04-02T06:00:00Z"), send: quiet.send, sendPush })).notified, 0);
+
+  // 3. cambia el nombre: aviso al admin, una vez
+  await db.doc("groups/G").update({ name: "Los de siempre (bien)" });
+  const renamed = mailbox();
+  await mod.moderationReminders(db, { now: at("2027-04-02T06:00:00Z"), send: renamed.send, sendPush });
+  assert.match(renamed.to("e@x.com")[0].text, /ahora se llama «Los de siempre \(bien\)»/);
+  const again = mailbox();
+  await mod.moderationReminders(db, { now: at("2027-04-03T06:00:00Z"), send: again.send, sendPush });
+  assert.equal(again.sent.length, 0);
+
+  // 4. vence el plazo: aviso al admin otra vez (una)
+  const due = mailbox();
+  await mod.moderationReminders(db, { now: at("2027-04-05T06:00:00Z"), send: due.send, sendPush });
+  assert.match(due.to("e@x.com")[0].subject, /plazo\(s\) vencido/);
+  assert.equal((await get("groups/G")).moderation.dueNotified, true);
+
+  // 5. sanción: grupo fuera, creador bloqueado (también por email)
+  const sanction = mailbox();
+  const s = await mod.sanctionGroup(db, { groupId: "G", by: "e" }, { now: at("2027-04-05T09:00:00Z"), send: sanction.send });
+  assert.equal(await get("groups/G"), undefined);
+  assert.equal((await db.collection("groups/G/members").get()).size, 0);
+  assert.equal((await db.collection("groups/G/lists").get()).size, 0);
+  assert.ok(!(await get("users/b")).groups.includes("G"));
+  const u = await get(`users/${creator}`);
+  assert.equal(u.groupBan.groupName, "Los de siempre (bien)");
+  assert.equal(u.moderationNotices.G, undefined);
+  assert.equal((await get(`bans/${creator}@x.com`)).uid, creator);
+  assert.match(sanction.to(`${creator}@x.com`)[0].subject, /Hemos borrado tu grupo/);
+  assert.equal(s.creatorId, creator);
+
+  // 6. desbloqueo
+  await mod.unbanUser(db, creator);
+  assert.equal((await get(`users/${creator}`)).groupBan, undefined);
+  assert.equal(await get(`bans/${creator}@x.com`), undefined);
+});
+
+test("moderación: retirar el aviso quita la ventana al creador", async () => {
+  await set("groups/M", { name: "Mal nombre", status: "draft", season: 2027, deadline: DEADLINE, creatorId: "f", settings: { maxBets: 5 } });
+  const box = mailbox();
+  await mod.warnGroup(db, { groupId: "M", by: "e" }, { now: at("2027-04-01T10:00:00Z"), send: box.send, sendPush: async () => 0 });
+  assert.match((await get("groups/M")).moderation.reason, /nazismo/, "motivo por defecto");
+  await mod.resolveGroup(db, { groupId: "M", by: "e" });
+  assert.equal((await get("groups/M")).moderation.status, "resolved");
+  assert.equal((await get("users/f")).moderationNotices.M, undefined);
+  assert.equal((await mod.moderationReminders(db, { now: at("2027-04-10T06:00:00Z"), send: box.send })).notified, 0);
+});

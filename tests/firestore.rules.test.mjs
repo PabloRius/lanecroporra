@@ -15,6 +15,7 @@ import {
   updateDoc,
   deleteDoc,
   writeBatch,
+  deleteField,
 } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -259,6 +260,37 @@ describe("grupos", () => {
 
   test("no puedes crear un grupo sin subir el contador", async () => {
     await assertFails(create("carol", "c1", 0));
+  });
+
+  test("moderación: bloqueado no crea grupos, ni con otra cuenta del mismo email", async () => {
+    const createAs = (db, uid, id) => {
+      const b = writeBatch(db);
+      b.set(doc(db, "groups", id), {
+        id, name: "G", description: "", status: "draft", deadline: future, season: SEASON,
+        creatorId: uid, createdAt: now, settings: { maxBets: 10 }, activityLog: [],
+      });
+      b.set(doc(db, "groups", id, "members", uid), { role: "admin", joinedAt: now, points: 0, betCount: 0 });
+      b.update(doc(db, "users", uid), { groups: arrayUnion(id), createdGroupsCount: 1 });
+      return b.commit();
+    };
+    const carol = env.authenticatedContext("carol", { email: "Carol@X.com" }).firestore();
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), "bans/carol@x.com"), { reason: "nombre", uid: "carol-vieja" })
+    );
+    await assertFails(createAs(carol, "carol", "c1"));
+    // el bloqueo en la ficha también basta (y el usuario no se lo puede quitar)
+    const dave = env.authenticatedContext("dave", { email: "dave@x.com" }).firestore();
+    await env.withSecurityRulesDisabled((ctx) =>
+      updateDoc(doc(ctx.firestore(), "users/dave"), { groupBan: { reason: "x" }, createdGroupsCount: 0 })
+    );
+    await assertFails(updateDoc(doc(dave, "users/dave"), { groupBan: deleteField() }));
+    await assertFails(createAs(dave, "dave", "d9"));
+    // sin bloqueo, sí
+    const carolOk = env.authenticatedContext("carol", { email: "otra@x.com" }).firestore();
+    await assertSucceeds(createAs(carolOk, "carol", "c2"));
+    // y nadie lee la lista de bloqueados ni toca la moderación del grupo
+    await assertFails(getDoc(doc(as("carol"), "bans/carol@x.com")));
+    await assertFails(updateDoc(doc(as("alice"), "groups/g1"), { moderation: null }));
   });
 
   test("solo el creador borra el grupo, y recupera su hueco", async () => {

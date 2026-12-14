@@ -3,6 +3,7 @@ import { authorize } from "@/server/authorize";
 import { adminDigestPeriod, adminRecipients, buildAdminDigest, digestMessages } from "@/server/admin-digest";
 import { runDaily } from "@/server/daily";
 import { sendEmails } from "@/server/email";
+import { moderationReminders } from "@/server/moderation";
 import { runNotifications } from "@/server/notify";
 import { purgeOldEntries } from "@/server/entries";
 import { NextResponse } from "next/server";
@@ -36,6 +37,10 @@ async function run(req: Request) {
   });
 
   if (!dryRun) {
+    // Grupos avisados por el nombre: recordar a los admins que toca revisar
+    await moderationReminders(adminDb(), { baseUrl, log: (m) => lines.push(m) }).catch((e) =>
+      lines.push(`⚠️ Moderación: ${e instanceof Error ? e.message : e}`)
+    );
     const purged = await purgeOldEntries(adminDb(), new Date()).catch(() => 0);
     if (purged) lines.push(`🧹 ${purged} entradas de más de 24 meses borradas`);
   }

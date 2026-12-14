@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { GroupDoc, SeasonArchive } from "@/models/Group";
 import { isGlobalAdmin, UserDoc } from "@/models/User";
 import { useAuth } from "@/providers/auth-provider";
-import { Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -208,6 +208,23 @@ export default function AdminPage() {
     return body;
   };
 
+  // Moderación (servidor): avisar, retirar, sancionar, bloquear
+  const moderate = (body: Record<string, unknown>, ok: string, confirmText?: string) => {
+    if (confirmText && !confirm(confirmText)) return;
+    run("moderation", async () => {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch("/api/admin/moderation", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
+      return ok;
+    });
+  };
+  const warned = groups?.filter((g) => g.moderation?.status === "warned") ?? [];
+
   return (
     <main className="paper flex-1">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:py-10">
@@ -243,6 +260,15 @@ export default function AdminPage() {
               />
               <Kpi label="Fallecidos" value={stats.deaths} sub="que puntúan ahora" accent />
             </dl>
+
+            {warned.length > 0 && (
+              <ModerationPanel
+                groups={warned}
+                names={names}
+                busy={busy === "moderation"}
+                moderate={moderate}
+              />
+            )}
 
             <EntriesPanel />
 
@@ -410,6 +436,8 @@ export default function AdminPage() {
                   names={names}
                   abandoned={new Set(stats.abandoned.map((g) => g.id))}
                   onDelete={(g) => removeGroups([g])}
+                  moderate={moderate}
+                  busy={busy === "moderation"}
                 />
               )}
               {tab === "users" && (
@@ -421,6 +449,7 @@ export default function AdminPage() {
                       u.email.toLowerCase().includes(q)
                   )}
                   me={currentUser.uid}
+                  moderate={moderate}
                   onChange={(uid, data) =>
                     run("user", async () => {
                       await updateUserAdminFields(uid, data);
@@ -570,16 +599,22 @@ const STATUS_LABEL = {
   finalizado: "Finalizado",
 } as const;
 
+type Moderate = (body: Record<string, unknown>, ok: string, confirmText?: string) => void;
+
 function GroupsTable({
   groups,
   names,
   abandoned,
   onDelete,
+  moderate,
+  busy,
 }: {
   groups: GroupDoc[];
   names: Record<string, string>;
   abandoned: Set<string>;
   onDelete: (g: GroupDoc) => void;
+  moderate: Moderate;
+  busy: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const sorted = [...groups].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
@@ -613,6 +648,11 @@ function GroupsTable({
                     {abandoned.has(g.id) && (
                       <span className="kicker ml-2 !text-blood">abandonado</span>
                     )}
+                    {g.moderation?.status === "warned" && (
+                      <span className="kicker ml-2 !text-blood">
+                        {g.name !== g.moderation.originalName ? "renombrado · revisar" : "avisado"}
+                      </span>
+                    )}
                     <span className="block text-xs text-muted-foreground">
                       creado {formatDate(g.createdAt)}
                     </span>
@@ -641,26 +681,8 @@ function GroupsTable({
                 </tr>
                 {open === g.id && (
                   <tr className="border-b border-ink bg-card">
-                    <td colSpan={7} className="px-3 py-3">
-                      <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
-                        {ms
-                          .sort(([, a], [, b]) => b.points - a.points)
-                          .map(([uid, m]) => (
-                            <li key={uid} className="flex justify-between gap-2 text-sm">
-                              <span className="truncate">
-                                {names[uid] ?? uid.slice(0, 8)}
-                                {m.role === "admin" && <span className="kicker ml-1">admin</span>}
-                              </span>
-                              <span className="num shrink-0 text-muted-foreground">
-                                {m.betCount} apuestas · {m.points} pts
-                              </span>
-                            </li>
-                          ))}
-                      </ul>
-                      <p className="kicker mt-2">
-                        ID {g.id} · máx. {g.settings?.maxBets} por lista · cierre{" "}
-                        {formatDate(g.deadline)}
-                      </p>
+                    <td colSpan={7} className="px-3 py-4">
+                      <GroupDetail group={g} names={names} moderate={moderate} busy={busy} />
                     </td>
                   </tr>
                 )}
@@ -677,14 +699,16 @@ function UsersTable({
   users,
   me,
   onChange,
+  moderate,
 }: {
   users: UserDoc[];
   me: string;
+  moderate: Moderate;
   onChange: (uid: string, data: Partial<Pick<UserDoc, "role" | "tier">>) => void;
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[40rem] text-sm">
+      <table className="w-full min-w-[46rem] text-sm">
         <thead>
           <tr className="kicker border-b-2 border-ink text-left">
             <th className="py-2">Usuario</th>
@@ -692,6 +716,7 @@ function UsersTable({
             <th className="py-2 pl-4">Alta</th>
             <th className="py-2">Plan</th>
             <th className="py-2">Rol</th>
+            <th className="py-2">Crear grupos</th>
           </tr>
         </thead>
         <tbody>
@@ -699,6 +724,7 @@ function UsersTable({
             <tr key={u.uid} className="border-b border-border">
               <td className="py-2 pr-2">
                 <span className="font-medium">{u.displayName}</span>
+                {u.groupBan && <span className="kicker ml-2 !text-blood">bloqueado</span>}
                 <span className="block text-xs text-muted-foreground">{u.email}</span>
               </td>
               <td className="num py-2 text-right">{u.groups.length}</td>
@@ -727,10 +753,232 @@ function UsersTable({
                   <option value="creator">creator</option>
                 </select>
               </td>
+              <td className="py-2">
+                {u.groupBan ? (
+                  <button
+                    onClick={() => moderate({ action: "unban", uid: u.uid }, `${u.displayName} ya puede crear grupos`, `¿Desbloquear a ${u.displayName}?`)}
+                    className="h-8 rounded-sm border border-ink px-2 text-xs hover:bg-accent"
+                    title={u.groupBan.groupName ? `Por «${u.groupBan.groupName}»` : u.groupBan.reason}
+                  >
+                    Desbloquear
+                  </button>
+                ) : (
+                  u.uid !== me && (
+                    <button
+                      onClick={() =>
+                        moderate({ action: "ban", uid: u.uid }, `${u.displayName} ya no puede crear grupos`, `¿Bloquear a ${u.displayName} para que no pueda crear grupos? Sus grupos no se tocan.`)
+                      }
+                      className="h-8 rounded-sm px-2 text-xs text-muted-foreground hover:bg-accent hover:text-blood"
+                    >
+                      Bloquear
+                    </button>
+                  )
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function ModerationPanel({
+  groups,
+  names,
+  busy,
+  moderate,
+}: {
+  groups: GroupDoc[];
+  names: Record<string, string>;
+  busy: boolean;
+  moderate: Moderate;
+}) {
+  return (
+    <section id="moderacion" className="scroll-mt-20 border-b-2 border-ink py-8">
+      <h2 className="flex items-center gap-2 text-2xl font-black text-blood">
+        <AlertTriangle className="h-5 w-5" /> Moderación ({groups.length})
+      </h2>
+      <ul className="mt-4 space-y-3">
+        {groups.map((g) => {
+          const m = g.moderation!;
+          const deadline = toDate(m.deadline) ?? new Date();
+          const due = deadline.getTime() <= Date.now();
+          const renamed = g.name !== m.originalName;
+          return (
+            <li key={g.id} className={cn("border-2 bg-card p-4", due && !renamed ? "border-blood" : "border-ink")}>
+              <p className="font-semibold">
+                «{m.originalName}»{renamed && <> → ahora «{g.name}»</>}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Creador: {names[g.creatorId] ?? g.creatorId} · avisado {timeAgo(toDate(m.warnedAt) ?? new Date())} · plazo{" "}
+                {due ? <strong className="text-blood">vencido</strong> : `hasta ${formatDate(deadline)}`}
+              </p>
+              <p className="mt-1 text-sm">
+                {renamed
+                  ? "Ha cambiado el nombre: si el nuevo vale, retira el aviso."
+                  : due
+                  ? "No ha cambiado el nombre y el plazo ha vencido: toca aplicar la sanción."
+                  : "Esperando a que cambie el nombre."}
+              </p>
+              <ModerationButtons group={g} moderate={moderate} busy={busy} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function ModerationButtons({ group: g, moderate, busy }: { group: GroupDoc; moderate: Moderate; busy: boolean }) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button
+        disabled={busy}
+        onClick={() => moderate({ action: "resolve", groupId: g.id }, "Aviso retirado")}
+        className="h-8 rounded-sm border border-ink px-3 text-sm hover:bg-accent disabled:opacity-40"
+      >
+        Retirar aviso
+      </button>
+      <button
+        disabled={busy}
+        onClick={() =>
+          moderate(
+            { action: "sanction", groupId: g.id },
+            "Grupo borrado y creador bloqueado",
+            `¿Borrar «${g.name}» (con todos sus miembros y listas) y bloquear a su creador para crear grupos? No se puede deshacer.`
+          )
+        }
+        className="h-8 rounded-sm bg-blood px-3 text-sm font-semibold text-white disabled:opacity-40"
+      >
+        Aplicar sanción
+      </button>
+    </div>
+  );
+}
+
+const DEFAULT_REASON =
+  "El nombre del grupo no está permitido: no aceptamos nombres que hagan apología del nazismo, el fascismo, el odio o la violencia, ni que ofendan a colectivos.";
+
+/** Detalle de un grupo en el panel: listas de cada miembro y moderación. */
+function GroupDetail({
+  group: g,
+  names,
+  moderate,
+  busy,
+}: {
+  group: GroupDoc;
+  names: Record<string, string>;
+  moderate: Moderate;
+  busy: boolean;
+}) {
+  const [warnOpen, setWarnOpen] = useState(false);
+  const [reason, setReason] = useState(DEFAULT_REASON);
+  const [days, setDays] = useState(3);
+  const ms = Object.entries(g.members ?? {}).sort(([, a], [, b]) => b.points - a.points || b.betCount - a.betCount);
+  const warned = g.moderation?.status === "warned";
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {ms.map(([uid, m]) => (
+          <div key={uid} className="border border-ink/40 bg-background p-3">
+            <p className="flex items-baseline justify-between gap-2 text-sm">
+              <span className="truncate font-semibold">
+                {names[uid] ?? uid.slice(0, 8)}
+                {m.role === "admin" && <span className="kicker ml-1">admin</span>}
+                {uid === g.creatorId && <span className="kicker ml-1">creador</span>}
+              </span>
+              <span className="num shrink-0 text-xs text-muted-foreground">
+                {m.list.bets.length}/{g.settings?.maxBets} · {m.points} pts
+              </span>
+            </p>
+            {m.list.bets.length === 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">Lista vacía</p>
+            ) : (
+              <ol className="mt-1 list-decimal pl-5 text-xs">
+                {m.list.bets.map((b) => (
+                  <li key={b.wikidataId} className={cn(b.status === "deceased" && "text-blood")}>
+                    <a
+                      href={`https://www.wikidata.org/wiki/${b.wikidataId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline"
+                    >
+                      {b.status === "deceased" && "† "}
+                      {b.name}
+                    </a>
+                    {typeof b.age === "number" && <span className="text-muted-foreground"> · {b.age}</span>}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {(m.list.ghosts?.length ?? 0) > 0 && (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Quitados por las reglas: {m.list.ghosts!.map((x) => x.name).join(", ")}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/30 pt-3">
+        <p className="kicker">
+          ID {g.id} · máx. {g.settings?.maxBets} por lista · cierre {formatDate(g.deadline)}
+          {g.description ? ` · «${g.description}»` : ""}
+        </p>
+        {warned ? (
+          <ModerationButtons group={g} moderate={moderate} busy={busy} />
+        ) : (
+          <button
+            onClick={() => setWarnOpen((o) => !o)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-blood px-3 text-sm font-medium text-blood hover:bg-blood hover:text-white"
+          >
+            <AlertTriangle className="h-4 w-4" /> Avisar por el nombre
+          </button>
+        )}
+      </div>
+
+      {warnOpen && !warned && (
+        <div className="border-2 border-blood bg-background p-3 text-sm">
+          <p className="font-semibold">Aviso al creador ({names[g.creatorId] ?? "—"})</p>
+          <p className="text-xs text-muted-foreground">
+            Le sale en la app y le llega por email (y push si lo tiene). Si no cambia el nombre en el plazo, te avisamos para
+            que apliques la sanción: borrar el grupo y bloquearle para crear grupos.
+          </p>
+          <label className="kicker mt-3 block" htmlFor={`reason-${g.id}`}>Motivo (lo verá tal cual)</label>
+          <textarea
+            id={`reason-${g.id}`}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            rows={3}
+            maxLength={500}
+            className="mt-1 w-full rounded-sm border border-ink bg-card p-2"
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              Plazo
+              <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-sm border border-ink bg-card px-2 py-1">
+                {[1, 2, 3, 5, 7].map((d) => (
+                  <option key={d} value={d}>
+                    {d} {d === 1 ? "día" : "días"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              disabled={busy || reason.trim().length < 10}
+              onClick={() => {
+                moderate({ action: "warn", groupId: g.id, reason, days }, "Aviso enviado al creador");
+                setWarnOpen(false);
+              }}
+              className="h-8 rounded-sm bg-blood px-3 font-semibold text-white disabled:opacity-40"
+            >
+              Enviar aviso
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

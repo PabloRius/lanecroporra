@@ -182,6 +182,10 @@ service cloud.firestore {
       allow read: if isGlobalAdmin();
       allow write: if false;
     }
+    // Bloqueos por moderación (por email): solo el servidor
+    match /bans/{email} {
+      allow read, write: if false;
+    }
     // Dispositivos con avisos push (claves de cifrado): solo el servidor
     match /pushSubs/{subId} {
       allow read, write: if false;
@@ -223,6 +227,11 @@ service cloud.firestore {
         && request.resource.data.settings.maxBets <= 100
         && request.resource.data.activityLog is list
         && request.resource.data.activityLog.size() <= 5
+        // Bloqueados por moderación: no pueden crear grupos (por email, para
+        // que no se lo salten borrando la cuenta y volviendo a entrar)
+        && !get(userPath(uid())).data.keys().hasAny(["groupBan"])
+        && (request.auth.token.get("email", "") == ""
+            || !exists(/databases/$(database)/documents/bans/$(request.auth.token.email.lower())))
         // El creador entra como admin en la misma escritura
         && getAfter(memberPath(groupId, uid())).data.role == "admin"
         // Límite de grupos por tier (los admins globales no tienen límite)

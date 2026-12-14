@@ -2,6 +2,7 @@
 
 import { AppPromo } from "@/components/app-promo";
 import { ListNotices } from "@/components/list-notices";
+import { ModerationNotices } from "@/components/moderation-notices";
 import { useAuth } from "@/providers/auth-provider";
 import { SidebarProvider } from "@/providers/sidebar-provider";
 import { Loader2 } from "lucide-react";
@@ -32,6 +33,7 @@ export function DashboardShell({
     <SidebarProvider>
       {children}
       <ListNotices />
+      <ModerationNotices />
       <AppPromo />
     </SidebarProvider>
   );

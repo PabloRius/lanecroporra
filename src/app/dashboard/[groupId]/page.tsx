@@ -11,6 +11,7 @@ import { Leaderboard } from "@/components/group/leaderboard";
 import { SeasonHistory } from "@/components/group/season-history";
 import GroupManagementModal from "@/components/group-management-modal";
 import { StatusBadge } from "@/components/status-badge";
+import { ModerationBanner } from "@/components/moderation-notices";
 import {
   Dialog,
   DialogContent,
@@ -274,6 +275,13 @@ export default function GroupPage({
         <h1 className="mt-3 break-words text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-6xl">
           {group.name}
         </h1>
+        {isAdmin && group.moderation?.status === "warned" && (
+          <ModerationBanner
+            moderation={group.moderation}
+            currentName={group.name}
+            onRename={() => setShowManage(true)}
+          />
+        )}
         {group.description && (
           <p className="mt-2 max-w-3xl font-serif text-lg italic text-muted-foreground">
             {group.description}

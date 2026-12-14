@@ -16,6 +16,10 @@ export interface UserDoc {
   /** Tipos de email desactivados (lo que falta cuenta como activado). Ver lib/email-prefs */
   emailPrefs?: Partial<Record<"deaths" | "reminders" | "season" | "monthly", boolean>>;
   pushOptOut?: boolean;
+  /** Avisos de moderación pendientes (por grupo; los escribe el servidor) */
+  moderationNotices?: Record<string, { groupName: string; reason: string; deadline: { toDate(): Date } | Date; warnedAt?: unknown }>;
+  /** Bloqueado para crear grupos (moderación) */
+  groupBan?: { reason: string; groupName: string | null; at: unknown };
   pushPrefs?: Partial<Record<"deaths" | "reminders" | "season", boolean>>;
   /** Origen de su alta (lo escribe el servidor) */
   signupSource?: { source: string; medium: string; campaign: string | null; landing: string };

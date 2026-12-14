@@ -76,6 +76,16 @@ export type GroupDoc = {
   /** Cambios guardados para la temporada siguiente (se aplican al empezarla) */
   nextSettings?: GroupSettings | null;
   inviteLink?: string;
+  /** Aviso de moderación por el nombre (lo escribe el servidor) */
+  moderation?: {
+    status: "warned" | "resolved";
+    reason: string;
+    originalName: string;
+    warnedAt: Timestamp | Date;
+    deadline: Timestamp | Date;
+    renameNotified?: boolean;
+    dueNotified?: boolean;
+  };
   activityLog: Log[];
   members?: MembersMap;
   /** Momento en que se cerraron las listas (empieza a puntuar) */

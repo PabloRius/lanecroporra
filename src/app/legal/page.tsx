@@ -49,11 +49,24 @@ export default function LegalPage() {
               No usar nombres de grupo, descripciones ni nada que escribas para
               insultar, acosar o señalar a personas concretas, famosas o no.
             </li>
+            <li>
+              No usar nombres de grupo ni descripciones despectivos, ni que hagan apología del nazismo, el
+              fascismo, el terrorismo, el odio o la violencia, ni que ofendan a colectivos por su origen,
+              religión, sexo, orientación u otra condición.
+            </li>
+            <li>Tratar con respeto a los demás jugadores en todo lo que escribas dentro de la app.</li>
             <li>No intentar acceder a datos de otros jugadores ni alterar las puntuaciones.</li>
             <li>No usar la app para nada ilegal.</li>
           </ul>
           <p>
-            Podemos borrar grupos o cuentas que incumplan estas normas. Las
+            El equipo de administración decide, a su criterio, qué nombres, textos o comportamientos incumplen
+            estas normas: no hay una lista cerrada de supuestos ni unos límites fijados de antemano. Nos
+            reservamos el derecho a bloquear o borrar grupos y usuarios que, en nuestra opinión, las incumplan.
+          </p>
+          <p>
+            Normalmente, si un grupo las incumple, avisaremos a quien lo creó (en la app y por email) para que lo corrija en
+            un plazo. Si no lo hace, podemos borrar el grupo y bloquear su cuenta para crear grupos nuevos; en
+            casos graves, sin aviso previo. Las
             listas solo pueden incluir personas de Wikidata; no se puede añadir a
             nadie por nombre libre.
           </p>
@@ -103,6 +116,11 @@ export default function LegalPage() {
               Las visitas sin sesión solo suman un contador anónimo por día.
             </li>
             <li>
+              <strong>Moderación:</strong> si avisamos o bloqueamos una cuenta por incumplir las normas, guardamos
+              el motivo, la fecha y, en caso de bloqueo, el email de la cuenta, para que no se pueda saltar
+              borrándola y creando otra. Este dato se conserva aunque borres la cuenta, mientras dure el bloqueo.
+            </li>
+            <li>
               <strong>Técnicos:</strong> registros del servidor y estadísticas anónimas de visitas de Vercel
               Analytics, que no usa cookies.
             </li>
@@ -126,6 +144,10 @@ export default function LegalPage() {
               al activarlos en cada dispositivo. Puedes elegir de qué te avisamos, quitar un dispositivo o
               desactivarlos desde tu perfil, desde la propia notificación («No avisar de esto») o en los ajustes del
               navegador.
+            </li>
+            <li>
+              <strong>Moderación</strong> (avisos y bloqueos): interés legítimo en que el juego sea un sitio
+              sano y en hacer cumplir las normas de uso.
             </li>
             <li>
               <strong>Saber de dónde llega la gente</strong> para decidir qué mejorar: interés legítimo, con datos
