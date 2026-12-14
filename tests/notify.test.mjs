@@ -426,3 +426,38 @@ test("moderación: retirar el aviso quita la ventana al creador", async () => {
   assert.equal((await get("users/f")).moderationNotices.M, undefined);
   assert.equal((await mod.moderationReminders(db, { now: at("2027-04-10T06:00:00Z"), send: box.send })).notified, 0);
 });
+
+test("estadística pública: umbrales de anonimato y muertes del año", async () => {
+  const { seasonPicks, publicTop, deathsOfYear } = await import("../src/server/public-stats.ts");
+  const bet = (id, extra = {}) => ({ wikidataId: id, name: id.toUpperCase(), birthDate: "1930-06-01", ...extra });
+  // 2 grupos actuales de 2031 + 1 grupo archivado
+  await set("groups/PS1", { name: "a", season: 2031 });
+  await set("groups/PS1/lists/u1", { bets: [bet("q1"), bet("q2"), bet("q1")] });
+  await set("groups/PS1/lists/u2", { bets: [bet("q1"), bet("q3")] });
+  await set("groups/PS2", { name: "b", season: 2031 });
+  await set("groups/PS2/lists/u3", { bets: [bet("q1"), bet("q2", { status: "deceased", diedAt: "2031-03-02" })] });
+  await set("groups/PS3", { name: "c", season: 2032 });
+  await set("groups/PS3/seasons/2031", { standings: [{ bets: [bet("q2"), bet("q3")] }] });
+  await set("groups/PS3/lists/u4", { bets: [bet("q9")] }); // otra temporada: no cuenta
+  await set("deaths/q2", { status: "confirmed", name: "Q2", diedAt: "2031-03-02" });
+  await set("deaths/q8", { status: "confirmed", name: "Q8", diedAt: "2030-05-02" });
+  await set("deaths/q7", { status: "pending", name: "Q7", diedAt: "2031-05-02" });
+
+  const sp = await seasonPicks(db, 2031);
+  assert.equal(sp.lists, 4);
+  assert.equal(sp.groups, 3);
+  const by = Object.fromEntries(sp.picks.map((p) => [p.wikidataId, p]));
+  assert.equal(by.q1.lists, 3); // duplicado dentro de la misma lista cuenta una vez
+  assert.equal(by.q1.groups, 2);
+  assert.equal(by.q2.lists, 3);
+  assert.equal(by.q3.groups, 2);
+  assert.equal(by.q9, undefined);
+  assert.equal(by.q1.age, 100);
+  // q3 sólo está en 2 listas: no se publica
+  assert.deepEqual(publicTop(sp).map((p) => p.wikidataId), ["q1", "q2"]);
+  // un famoso en 3 listas de un único grupo tampoco se publica
+  assert.deepEqual(publicTop({ ...sp, picks: [{ ...by.q1, groups: 1 }] }), []);
+
+  const deaths = await deathsOfYear(db, 2031, sp);
+  assert.deepEqual(deaths.map((d) => [d.wikidataId, d.lists, d.age]), [["q2", 3, 100]]);
+});

@@ -1,12 +1,15 @@
 /**
  * Artículos del blog. Texto con un mini formato: **negrita** y [enlace](/ruta).
- * Bloques: párrafo, subtítulo, lista y "cta" (llamada a crear una necroporra).
+ * Bloques: párrafo, subtítulo, lista, "cta" (llamada a crear una necroporra) y
+ * "data" (datos agregados y anónimos de la app, que se refrescan solos).
  */
 export type Block =
   | { type: "p"; text: string }
   | { type: "h2"; text: string }
   | { type: "ul"; items: string[] }
-  | { type: "cta"; text?: string };
+  | { type: "cta"; text?: string }
+  /** Datos en directo (se actualizan solos, ver components/blog/live-data) */
+  | { type: "data"; widget: "season-summary" | "season-deaths" | "top-picks"; season: number; limit?: number };
 
 export type Post = {
   slug: string;
@@ -203,6 +206,7 @@ export const posts: Post[] = [
       "Calendario de la necroporra 2027: cuándo se abren y cierran las listas, cuándo empiezan a contar los puntos y cómo crear o unirte a un grupo.",
     kicker: "Temporada 2027",
     date: "2026-12-03",
+    updated: "2026-12-14",
     minutes: 3,
     body: [
       {
@@ -235,9 +239,89 @@ export const posts: Post[] = [
       },
       {
         type: "p",
-        text: "¿Primera necroporra? Lee [cómo organizarla con tus amigos](/blog/como-organizar-una-necroporra).",
+        text: "¿Primera necroporra? Lee [cómo organizarla con tus amigos](/blog/como-organizar-una-necroporra) y [las reglas y variantes más habituales](/blog/reglas-de-la-necroporra).",
+      },
+      { type: "h2", text: "¿No sabes a quién poner?" },
+      {
+        type: "p",
+        text: "Mira [los famosos más elegidos de la necroporra 2027](/blog/famosos-mas-elegidos-necroporra-2027), un ranking que se actualiza cada día con las listas de todos los grupos. Y si quieres ver cómo acabó el año pasado, aquí tienes [el resumen de la necroporra 2026](/blog/necroporra-2026).",
       },
       { type: "cta", text: "Crea tu necroporra 2027" },
+    ],
+  },
+  {
+    slug: "necroporra-2026",
+    title: "Necroporra 2026: resumen del año y famosos fallecidos",
+    description:
+      "Resumen de la necroporra 2026: los famosos de las listas que han muerto este año, los más elegidos y cuándo termina la temporada. Actualizado cada día.",
+    kicker: "Temporada 2026",
+    date: "2026-12-14",
+    minutes: 4,
+    body: [
+      {
+        type: "p",
+        text: "La temporada 2026 de la necroporra termina el **31 de diciembre**. Este es el resumen del año en La Necroporra, con los famosos de las listas que han muerto. La página se actualiza sola cada día con los datos de todos los grupos.",
+      },
+      { type: "data", widget: "season-summary", season: 2026 },
+      { type: "h2", text: "Los famosos de las listas que han muerto en 2026" },
+      { type: "data", widget: "season-deaths", season: 2026 },
+      {
+        type: "p",
+        text: "No es un listado de todas las muertes del año: solo aparecen famosos que alguien llevaba en su lista de La Necroporra. Los fallecimientos salen de Wikidata y se confirman a las 48 horas para evitar bulos.",
+      },
+      {
+        type: "p",
+        text: "Ojo: no todos han dado puntos. En cada grupo solo cuentan las muertes posteriores a su cierre de listas (como muy tarde, el 1 de febrero), y cada punto es para quien llevaba a ese famoso. Lo explicamos en [las reglas de la necroporra](/blog/reglas-de-la-necroporra).",
+      },
+      { type: "h2", text: "Los más elegidos de 2026" },
+      { type: "data", widget: "top-picks", season: 2026, limit: 15 },
+      { type: "h2", text: "¿Cuándo termina la necroporra 2026?" },
+      {
+        type: "p",
+        text: "El 31 de diciembre a medianoche se cierra la clasificación y cada grupo tiene su ganador, que queda en el historial con todas sus temporadas. Mientras tanto, **la necroporra 2027 ya está abierta**: las listas se pueden hacer hasta el 1 de febrero. Tienes todo el calendario en [Necroporra 2027: fechas clave](/blog/necroporra-2027-fechas).",
+      },
+      { type: "cta", text: "Apúntate a la necroporra 2027" },
+    ],
+  },
+  {
+    slug: "famosos-mas-elegidos-necroporra-2027",
+    title: "Los famosos más elegidos de la necroporra 2027",
+    description:
+      "Ranking en directo de los famosos que más aparecen en las listas de la necroporra 2027, con su edad y el porcentaje de listas que los llevan. Ideas para hacer la tuya.",
+    kicker: "Ranking en directo",
+    date: "2026-12-14",
+    minutes: 3,
+    body: [
+      {
+        type: "p",
+        text: "¿No sabes a quién poner en tu lista? Este es el ranking de los famosos que más aparecen en las listas de 2027 de La Necroporra. Se actualiza cada día con los datos de todos los grupos.",
+      },
+      { type: "data", widget: "top-picks", season: 2027 },
+      { type: "h2", text: "Cómo se hace este ranking" },
+      {
+        type: "ul",
+        items: [
+          "**Es anónimo**: solo contamos cuántas listas llevan a cada famoso, nunca quién.",
+          "**No desvela listas secretas**: solo aparece quien está en varias listas de varios grupos distintos.",
+          "**La edad es a 1 de enero de 2027**, la misma que usan las reglas de edad de los grupos.",
+          "**Los datos de los famosos salen de Wikidata**, como en la app.",
+        ],
+      },
+      { type: "h2", text: "Consejos para hacer tu lista" },
+      {
+        type: "ul",
+        items: [
+          "**Ir a lo seguro no siempre gana**: si todo tu grupo lleva al mismo famoso, ese punto no os separa en la clasificación.",
+          "**Mira las reglas de edad de tu grupo**: muchos limitan cuántos mayores de 90 puede llevar cada lista.",
+          "**Puedes cambiar tu lista hasta el cierre**, así que no hace falta acertar a la primera.",
+          "**Mezcla perfiles**: un par de apuestas seguras y alguna sorpresa que nadie más se atreva a poner.",
+        ],
+      },
+      {
+        type: "p",
+        text: "Si quieres ver cómo fue el año pasado, lee [el resumen de la necroporra 2026](/blog/necroporra-2026). Y recuerda: es un juego entre amigos y no le deseamos el mal a nadie.",
+      },
+      { type: "cta", text: "Haz tu lista de 2027" },
     ],
   },
 ];

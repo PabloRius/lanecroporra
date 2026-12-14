@@ -2,6 +2,7 @@ import { seasonDeadlineCap, seasonListsOpenAt, upcomingSeason } from "@/lib/seas
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { AUTHOR } from "@/lib/author";
+import { posts } from "@/content/blog";
 
 // Regenerar a diario para que la edición y la fecha no se queden viejas
 export const revalidate = 86400;
@@ -108,6 +109,29 @@ export default function Home() {
           </aside>
         </section>
 
+        {/* Qué es (respuesta directa para buscadores) */}
+        <section className="grid gap-6 border-b-2 border-ink py-10 md:grid-cols-[16rem_1fr]">
+          <h2 className="text-3xl font-black">¿Qué es la necroporra?</h2>
+          <div className="text-[17px] leading-relaxed">
+            <p>
+              La <strong>necroporra</strong> es la porra anual de famosos: cada jugador hace una lista de personas
+              conocidas al empezar el año y suma un punto por cada una que fallezca antes del 31 de diciembre. Gana
+              quien más puntos tenga. En inglés se llama <em>dead pool</em>.
+            </p>
+            <p className="mt-3 text-muted-foreground">
+              Aquí la juegas online y gratis con tus amigos: tú haces la lista y nosotros llevamos la cuenta. Más en{" "}
+              <Link href="/blog/que-es-una-necroporra" className="underline underline-offset-4 hover:text-foreground">
+                qué es una necroporra
+              </Link>{" "}
+              y en las{" "}
+              <Link href="/blog/necroporra-2027-fechas" className="underline underline-offset-4 hover:text-foreground">
+                fechas de la necroporra {season}
+              </Link>
+              .
+            </p>
+          </div>
+        </section>
+
         {/* Cómo se juega */}
         <section className="py-10">
           <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
@@ -170,6 +194,27 @@ export default function Home() {
               .
             </p>
           </div>
+        </section>
+        {/* Del blog */}
+        <section className="mt-12 border-t-2 border-ink pt-10">
+          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-3xl font-black">Del blog</h2>
+            <Link href="/blog" className="text-sm underline underline-offset-4 hover:text-foreground">
+              Todos los artículos →
+            </Link>
+          </div>
+          <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+            {[...posts]
+              .sort((a, b) => (b.updated ?? b.date).localeCompare(a.updated ?? a.date))
+              .map((p) => (
+                <li key={p.slug} className="border-t border-ink py-4">
+                  <p className="kicker !text-blood">{p.kicker}</p>
+                  <Link href={`/blog/${p.slug}`} className="mt-1 block font-serif text-xl font-bold leading-tight hover:underline">
+                    {p.title}
+                  </Link>
+                </li>
+              ))}
+          </ul>
         </section>
       </main>
 

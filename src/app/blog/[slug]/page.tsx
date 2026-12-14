@@ -1,4 +1,5 @@
 import { BlogCta } from "@/components/blog/cta";
+import { SeasonDeaths, SeasonSummary, TopPicks } from "@/components/blog/live-data";
 import { RichText } from "@/components/blog/rich-text";
 import { getPost, posts } from "@/content/blog";
 import type { Metadata } from "next";
@@ -7,6 +8,9 @@ import { AUTHOR } from "@/lib/author";
 import { notFound } from "next/navigation";
 
 const SITE = "https://www.lanecroporra.com";
+
+// Los artículos con datos en directo se regeneran cada 6 horas
+export const revalidate = 21600;
 
 export function generateStaticParams() {
   return posts.map((p) => ({ slug: p.slug }));
@@ -38,7 +42,10 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   const post = getPost((await params).slug);
   if (!post) notFound();
 
-  const others = posts.filter((p) => p.slug !== post.slug).slice(0, 3);
+  // Todos los demás artículos, los más recientes primero (enlazado interno)
+  const others = posts
+    .filter((p) => p.slug !== post.slug)
+    .sort((a, b) => (b.updated ?? b.date).localeCompare(a.updated ?? a.date));
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -76,7 +83,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
           <h1 className="mt-2 text-4xl font-black leading-tight sm:text-5xl">{post.title}</h1>
           <p className="mt-3 text-lg text-muted-foreground">{post.description}</p>
           <p className="kicker mt-4">
-            {fmt(post.date)} · {post.minutes} min de lectura
+            {fmt(post.date)}
+            {post.updated && post.updated !== post.date ? ` · actualizado el ${fmt(post.updated)}` : ""} ·{" "}
+            {post.minutes} min de lectura
           </p>
         </header>
 
@@ -95,6 +104,11 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                 </ul>
               );
             if (b.type === "cta") return <BlogCta key={i} text={b.text} />;
+            if (b.type === "data") {
+              if (b.widget === "season-summary") return <SeasonSummary key={i} season={b.season} />;
+              if (b.widget === "season-deaths") return <SeasonDeaths key={i} season={b.season} />;
+              return <TopPicks key={i} season={b.season} limit={b.limit} />;
+            }
             return <p key={i}><RichText text={b.text} /></p>;
           })}
         </div>

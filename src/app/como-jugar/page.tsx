@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AUTHOR } from "@/lib/author";
+import { posts } from "@/content/blog";
 
 export const metadata: Metadata = {
   title: "Cómo jugar a la necroporra: reglas, puntos y preguntas frecuentes",
@@ -107,6 +108,19 @@ export default function ComoJugarPage() {
           </p>
         </header>
 
+        <section className="border-b border-ink py-8">
+          <h2 className="mb-3 text-3xl font-black">¿Qué es la necroporra?</h2>
+          <p className="text-lg leading-relaxed">
+            La <strong>necroporra</strong> (en inglés, <em>dead pool</em>) es una porra entre amigos: al empezar el año
+            cada jugador hace una lista de personas famosas y suma un punto por cada una que fallezca antes del 31 de
+            diciembre. Gana quien más puntos tenga. Es humor negro, sin dinero de por medio.
+          </p>
+          <p className="mt-3 text-muted-foreground">
+            Su origen, cómo se juega hoy y por qué engancha:{" "}
+            <Link href="/blog/que-es-una-necroporra" className="underline underline-offset-4">qué es una necroporra</Link>.
+          </p>
+        </section>
+
         <section className="py-8">
           <h2 className="mb-4 text-3xl font-black">En cinco pasos</h2>
           <ol className="space-y-4">
@@ -142,6 +156,22 @@ export default function ComoJugarPage() {
               </details>
             ))}
           </div>
+        </section>
+
+        <section className="mt-10 border-t-2 border-ink pt-8">
+          <h2 className="mb-4 text-3xl font-black">Del blog</h2>
+          <ul className="space-y-3">
+            {[...posts]
+              .sort((a, b) => (b.updated ?? b.date).localeCompare(a.updated ?? a.date))
+              .map((p) => (
+                <li key={p.slug}>
+                  <Link href={`/blog/${p.slug}`} className="font-serif text-lg font-bold hover:underline">
+                    {p.title}
+                  </Link>
+                  <p className="text-sm text-muted-foreground">{p.description}</p>
+                </li>
+              ))}
+          </ul>
         </section>
 
         <p className="mt-10 border-t-[3px] border-double border-ink pt-6 font-serif italic text-muted-foreground">
