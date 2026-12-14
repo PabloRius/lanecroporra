@@ -1,3 +1,4 @@
+import { InstallBanner } from "@/components/install-banner";
 import { SiteNav } from "@/components/site-nav";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/providers/auth-provider";
@@ -128,6 +129,7 @@ export default function RootLayout({
           >
             <SiteNav />
             {children}
+            <InstallBanner />
             <Toaster
               position="bottom-center"
               toastOptions={{

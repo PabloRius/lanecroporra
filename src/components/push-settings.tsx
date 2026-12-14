@@ -1,11 +1,13 @@
 "use client";
 
 import { PUSH_KINDS, resolvePushPrefs, type PushKind } from "@/lib/email-prefs";
+import { InstallSteps } from "@/components/install-steps";
+import { detectBrowser, installGuide, type Browser } from "@/lib/install-guide";
 import { disablePush, enablePush, pushState, useInstall, type PushState } from "@/lib/pwa";
 import { cn } from "@/lib/utils";
 import { UserDoc } from "@/models/User";
 import type { User } from "firebase/auth";
-import { BellRing, Check, Download, Loader2, Share, Smartphone, Trash2 } from "lucide-react";
+import { BellRing, Check, Download, Loader2, Smartphone, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -39,6 +41,9 @@ export function Switch({ checked, disabled, onChange, label }: { checked: boolea
 /** Instalar la app y avisos push: este dispositivo, tipos de aviso y dispositivos. */
 export function PushSettings({ currentUser, user, reload }: { currentUser: User; user: UserDoc; reload: () => Promise<void> }) {
   const install = useInstall();
+  const [browser, setBrowser] = useState<Browser>("desktop");
+  useEffect(() => setBrowser(detectBrowser(navigator.userAgent, navigator.maxTouchPoints)), []);
+  const guide = browser === "desktop" ? null : installGuide(browser);
   const [state, setState] = useState<PushState | null>(null);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -156,27 +161,11 @@ export function PushSettings({ currentUser, user, reload }: { currentUser: User;
                 <Download className="h-4 w-4" /> Instalar la app
               </button>
             </>
-          ) : install.platform === "ios" ? (
+          ) : guide ? (
             <>
-              <p className="font-medium">Instálala en tu iPhone</p>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-muted-foreground">
-                <li>Abre lanecroporra.com en <strong className="text-foreground">Safari</strong>.</li>
-                <li>
-                  Toca <Share className="inline h-4 w-4 align-text-bottom" aria-label="Compartir" />{" "}
-                  <strong className="text-foreground">Compartir</strong> y luego{" "}
-                  <strong className="text-foreground">Añadir a pantalla de inicio</strong>.
-                </li>
-                <li>Abre la app desde el icono y activa aquí los avisos.</li>
-              </ol>
-              <p className="mt-1 text-xs text-muted-foreground">En iPhone los avisos solo funcionan desde la app instalada (iOS 16.4 o posterior).</p>
-            </>
-          ) : install.platform === "android" ? (
-            <>
-              <p className="font-medium">Instálala en tu móvil</p>
-              <p className="text-muted-foreground">
-                En el menú <strong className="text-foreground">⋮</strong> del navegador, toca{" "}
-                <strong className="text-foreground">Instalar aplicación</strong> o <strong className="text-foreground">Añadir a pantalla de inicio</strong>.
-              </p>
+              <p className="font-medium">Instálala en este móvil</p>
+              <p className="kicker mt-1">En {guide.where}</p>
+              <InstallSteps guide={guide} className="mt-1 text-muted-foreground" />
             </>
           ) : (
             <>
