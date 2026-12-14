@@ -25,11 +25,12 @@ const median = (xs) => {
 const hours = (ms) => (ms == null ? "—" : ms < DAY ? `${Math.round(ms / 3600_000)} h` : `${(ms / DAY).toFixed(1)} días`);
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 
-const [usersSnap, groupsSnap, invitesSnap, profilesSnap] = await Promise.all([
+const [usersSnap, groupsSnap, invitesSnap, profilesSnap, entryStatsSnap] = await Promise.all([
   db.collection("users").get(),
   db.collection("groups").get(),
   db.collection("invites").get(),
   db.collection("profiles").get(),
+  db.collection("entryStats").get(),
 ]);
 
 // ---------------------------------------------------------------- usuarios
@@ -43,6 +44,7 @@ for (const u of usersSnap.docs) {
     optOut: !!d.emailOptOut,
     notices: d.listNotices?.length ?? 0,
     status: d.status,
+    signupSource: d.signupSource ?? null,
   });
 }
 const profileIds = new Set(profilesSnap.docs.map((p) => p.id));
@@ -205,3 +207,60 @@ line(`Grupos con reglas de edad: ${groups.filter((g) => g.rules).length} · list
 line("\nPosibles problemas:");
 if (!issues.length) line("  (ninguna incoherencia en los datos)");
 for (const i of issues) line(`  ⚠ ${i}`);
+
+// ---------------------------------------------------------------- origen
+// Altas desde el 14/12/2026 (08:41): users.signupSource. Antes no se
+// registraba; para esas se deduce algo de cómo entraron a su primer grupo.
+const sourceLabel = (src) =>
+  src.source === "email"
+    ? `email (${src.campaign ?? "?"})`
+    : src.source === "push"
+    ? `aviso push (${(src.campaign ?? "?").replace(/^push-/, "")})`
+    : src.medium === "organic"
+    ? `buscador: ${src.source}`
+    : src.medium === "social"
+    ? `red social: ${src.source}`
+    : src.medium === "referral"
+    ? `otra web: ${src.source}`
+    : src.source === "invite"
+    ? "enlace de invitación"
+    : src.source === "direct"
+    ? "directo (o WhatsApp/apps sin referencia)"
+    : src.source;
+const guess = (uid) => {
+  const ms = (membership.get(uid) ?? []).sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0));
+  if (!ms.length) return "sin dato · no está en ningún grupo";
+  return ms[0].viaInvite ? "sin dato · entró a su grupo con invitación" : "sin dato · creó su propio grupo";
+};
+line(`\nDe dónde vienen las altas (nuevos ${DAYS} días):`);
+const origins = new Map();
+const landings = new Map();
+for (const uid of newUids) {
+  const src = users.get(uid).signupSource;
+  bump(origins, src ? sourceLabel(src) : guess(uid));
+  if (src) bump(landings, src.landing ?? "?");
+}
+for (const [k, n] of [...origins].sort((a, b) => b[1] - a[1])) line(`  ${String(n).padStart(4)}  ${k}`);
+if (landings.size) line("  Página por la que entraron: " + [...landings].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(" · "));
+line("  (\"sin dato\": se registraron antes de que existiera el registro de origen)");
+
+const recentDays = entryStatsSnap.docs.map((d) => d.data()).filter((d) => d.day >= day(new Date(now - DAYS * DAY))).sort((a, b) => (a.day < b.day ? -1 : 1));
+if (recentDays.length) {
+  line("\nVisitas / altas / vueltas por origen (contadores diarios):");
+  const tot = new Map();
+  for (const d of recentDays) {
+    for (const [kind, i] of [["visit", 0], ["signup", 1], ["login", 2]]) {
+      for (const [src, n] of Object.entries(d[kind] ?? {})) {
+        const r = tot.get(src) ?? [0, 0, 0];
+        r[i] += n;
+        tot.set(src, r);
+      }
+    }
+  }
+  line("  visitas · altas · vueltas · origen");
+  for (const [src, [v, sgn, l]] of [...tot].sort((a, b) => b[1][1] - a[1][1] || b[1][0] - a[1][0])) {
+    line(`  ${String(v).padStart(7)} · ${String(sgn).padStart(5)} · ${String(l).padStart(7)} · ${src}`);
+  }
+  const installs = recentDays.reduce((n, d) => n + Object.values(d.install ?? {}).reduce((a, b) => a + b, 0), 0);
+  if (installs) line(`  Instalaciones de la app: ${installs}`);
+}
